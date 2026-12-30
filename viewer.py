@@ -302,13 +302,32 @@ def button(glyph, fn, icon=True):
         b.setObjectName("icon")
     return b
 
-class TitleBar(QFrame):
-    def paintEvent(self, e):
-        fade = QLinearGradient(0, 0, 0, self.height())
-        for at, alpha in ((0, 190), (.55, 120), (1, 0)):
-            fade.setColorAt(at, QColor(0, 0, 0, alpha))
-        QPainter(self).fillRect(self.rect(), fade)
+def outlined(widget, text, font, color, x=None):
+    """White text with a dark edge, like subtitles, so it reads on any picture."""
+    p = QPainter(widget)
+    p.setRenderHint(QPainter.Antialiasing)
+    m = QFontMetricsF(font)
+    x = (widget.width() - m.horizontalAdvance(text)) / 2 if x is None else x
+    path = QPainterPath()
+    path.addText(x, (widget.height() + m.ascent() - m.descent()) / 2, font, text)
+    p.strokePath(path, QPen(QColor(0, 0, 0, 210), 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.fillPath(path, color)
 
+class Title(QLabel):
+    def paintEvent(self, e):
+        font = QFont("Segoe UI Variable Text"); font.setPixelSize(13)
+        outlined(self, self.text(), font, QColor("white"), 0)
+
+class CaptionButton(QPushButton):
+    def __init__(self, glyph, fn, hover):
+        super().__init__(glyph, clicked=fn, focusPolicy=Qt.NoFocus)
+        self.hover = QColor(hover)
+
+    def paintEvent(self, e):
+        font = QFont("Segoe Fluent Icons"); font.setPixelSize(11)
+        outlined(self, self.text(), font, self.hover if self.underMouse() else QColor("white"))
+
+class TitleBar(QFrame):
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
             self.window().windowHandle().startSystemMove()
@@ -420,18 +439,44 @@ def grain():
         _grain.append(QPixmap.fromImage(out))
     return _grain[0]
 
+def blurred(pix):
+    size = pix.size()
+    steps = []
+    for _ in range(4):  # halve repeatedly, then grow back, for a smooth blur
+        steps.append(pix.size())
+        pix = pix.scaled(max(1, pix.width() // 2), max(1, pix.height() // 2),
+                         Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    for step in reversed(steps):
+        pix = pix.scaled(step, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    return pix
+
+def paint_acrylic(widget, p, back):
+    if back.isNull():
+        paint_mica(widget, p, 14)
+    else:
+        p.drawPixmap(widget.rect(), back)
+        p.fillRect(widget.rect(), QColor(32, 32, 32, 160))
+    p.drawTiledPixmap(widget.rect(), grain())
+
 class AcrylicMenu(QMenu):
     def __init__(self, *args):
         super().__init__(*args)
         self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
 
+    def showEvent(self, e):
+        screen = QApplication.screenAt(self.pos()) or self.screen()
+        g = screen.geometry()
+        self.back = blurred(screen.grabWindow(0, self.x() - g.x(), self.y() - g.y(),
+                                              self.width(), self.height()))
+        super().showEvent(e)
+
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         path = QPainterPath(); path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
         p.setClipPath(path)
-        paint_mica(self, p, 14)
+        paint_acrylic(self, p, getattr(self, "back", QPixmap()))
         p.setPen(QColor(255, 255, 255, 55)); p.drawPath(path); p.end()
         super().paintEvent(e)
 
@@ -441,12 +486,17 @@ class Pill(QLabel):
         super().__init__(view, objectName="toast")
         self.view = view
 
+    def snapshot(self):
+        area = self.geometry().translated(-self.view.viewport().pos())
+        self.back = blurred(self.view.viewport().grab(area))
+        self.update()
+
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         path = QPainterPath(); path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
         p.setClipPath(path)
-        paint_mica(self, p, 14)
+        paint_acrylic(self, p, getattr(self, "back", QPixmap()))
         p.setPen(QColor(255, 255, 255, 50)); p.drawPath(path); p.end()
         super().paintEvent(e)
 
@@ -506,13 +556,13 @@ class Window(QMainWindow):
             row.addWidget(w)
         self.top = TitleBar(self.video, objectName="top")
         head = QHBoxLayout(self.top); head.setContentsMargins(12, 0, 0, 0); head.setSpacing(0)
-        self.title = QLabel("Photos")
+        self.title = Title("Photos")
         self.title.setFixedHeight(32)
         self.title.setAttribute(Qt.WA_TransparentForMouseEvents)
         head.addWidget(self.title, 1, Qt.AlignTop)
-        self.max_button = button(MAX, self.maximize)
-        close = button(CLOSE, self.close)
-        for w, name in ((button(MIN, self.showMinimized), "win"), (self.max_button, "win"), (close, "close")):
+        self.max_button = CaptionButton(MAX, self.maximize, "#4cc2ff")
+        close = CaptionButton(CLOSE, self.close, "#ff4d57")
+        for w, name in ((CaptionButton(MIN, self.showMinimized, "#4cc2ff"), "win"), (self.max_button, "win"), (close, "close")):
             w.setObjectName(name); w.setFixedSize(46, 32)
             head.addWidget(w, 0, Qt.AlignTop)
         self.shown, self.last_cursor = False, QCursor.pos()
@@ -759,6 +809,7 @@ class Window(QMainWindow):
         if self.pill.isHidden():
             self.pill.graphicsEffect().setOpacity(0)
             self.pill.show()
+        self.pill.snapshot()
         self.fade_to(1); self.pill_timer.start()
 
     def fade_to(self, value):

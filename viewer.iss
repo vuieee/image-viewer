@@ -19,9 +19,6 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 
-[Tasks]
-Name: "warm"; Description: "Start with Windows, so the first photo opens instantly (uses some memory)"
-
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
 Type: dirifempty; Name: "{app}"
@@ -36,7 +33,6 @@ Source: "dist\Viewer\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Name: "{autoprograms}\Viewer"; Filename: "{app}\Viewer.exe"
 
 [Registry]
-Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Viewer"; ValueData: """{app}\Viewer.exe"" --background"; Tasks: warm; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Viewer.File\shell\open\command"; ValueType: string; ValueData: """{app}\Viewer.exe"" ""%1"""
 Root: HKA; Subkey: "Software\Classes\Viewer.File\DefaultIcon"; ValueType: string; ValueData: "{app}\Viewer.exe,0"
 Root: HKA; Subkey: "Software\Classes\Viewer.File"; Flags: uninsdeletekey
@@ -107,6 +103,8 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopViewer;
+  // remove the old start-with-Windows entry
+  RegDeleteValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Viewer');
   Result := '';
 end;
 
