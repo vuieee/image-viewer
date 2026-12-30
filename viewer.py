@@ -2,10 +2,8 @@
 pip install PySide6 pillow pillow-heif rawpy send2trash winrt-runtime winrt-Windows.Foundation winrt-Windows.Storage winrt-Windows.System.UserProfile
 Put ffmpeg.exe on PATH (only needed for trimming).
 """
-import asyncio, ctypes, os, shutil, subprocess, sys, tempfile
+import ctypes, os, sys
 from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor
-from threading import Lock
 from ctypes import wintypes
 
 
@@ -25,8 +23,30 @@ def pil():
 RAW = {".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2", ".raf"}
 CONVERT = RAW | {".avif", ".heic", ".heif", ".psd", ".svg", ".tif", ".tiff"}
 VIDEO = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".wmv", ".m4v", ".ts"}
-MEDIA = VIDEO | CONVERT | {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".ico", ".jfif"}
-TMP = Path(tempfile.mkdtemp(prefix="viewer_"))
+ANIMATED = {".gif", ".webp", ".apng"}
+STATIC_MEDIA = (CONVERT | {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".ico", ".jfif"}) - VIDEO
+MEDIA = VIDEO | STATIC_MEDIA
+_TMP = None
+
+def tmp_dir():
+    global _TMP
+    if _TMP is None:
+        import tempfile
+        _TMP = Path(tempfile.mkdtemp(prefix="viewer_"))
+    return _TMP
+
+def scan_media_dir(folder):
+    """Fast directory scan using os.scandir instead of Path.iterdir()."""
+    exts = STATIC_MEDIA
+    found = []
+    with os.scandir(folder) as it:
+        for entry in it:
+            name = entry.name
+            dot = name.rfind(".")
+            if dot != -1 and name[dot:].lower() in exts:
+                found.append(entry.path)
+    found.sort(key=lambda s: os.path.basename(s).lower())
+    return [Path(s) for s in found]
 
 def screen_cap(widget):
     screen = widget.screen()
@@ -47,7 +67,13 @@ def read_image(file, cap):
 class Prefetch:
     """Decodes the neighbouring photos on a background thread."""
     def __init__(self):
-        self.pool, self.jobs = ThreadPoolExecutor(max_workers=1), {}
+        self.pool, self.jobs = None, {}
+
+    def _get_pool(self):
+        if self.pool is None:
+            from concurrent.futures import ThreadPoolExecutor
+            self.pool = ThreadPoolExecutor(max_workers=1)
+        return self.pool
 
     def key(self, path):
         return str(path), path.stat().st_mtime_ns
@@ -61,7 +87,7 @@ class Prefetch:
                 key = self.key(path)
             except OSError:
                 continue
-            keep[key] = self.jobs.get(key) or self.pool.submit(
+            keep[key] = self.jobs.get(key) or self._get_pool().submit(
                 lambda p=path: read_image(str(decode(p)), cap))
         for key, job in self.jobs.items():
             if key not in keep:
@@ -69,6 +95,8 @@ class Prefetch:
         self.jobs = keep  # nothing else stays in memory
 
     def take(self, path):
+        if not self.jobs:
+            return None
         try:
             job = self.jobs.get(self.key(path))
             if job is None or job.cancel():  # not started yet: just load it now
@@ -78,9 +106,19 @@ class Prefetch:
         except Exception:
             return None
 
-_decoding = Lock()
+    def shutdown(self):
+        if self.pool is not None:
+            self.pool.shutdown(cancel_futures=True)
+
+_decoding = None
 
 def decode(path):
+    if path.suffix.lower() not in CONVERT:
+        return path
+    global _decoding
+    if _decoding is None:
+        from threading import Lock
+        _decoding = Lock()
     with _decoding:
         return convert(path)
 
@@ -89,8 +127,7 @@ def convert(path):
     ext = path.suffix.lower()
     if ext not in CONVERT:
         return path
-    Image, ImageOps = pil()
-    out = TMP / f"{path.stem}_{abs(hash(str(path)))}.png"
+    out = tmp_dir() / f"{path.stem}_{abs(hash(str(path)))}.png"
     if ext == ".svg":
         from PySide6.QtSvg import QSvgRenderer
         r = QSvgRenderer(str(path))
@@ -98,12 +135,14 @@ def convert(path):
         img.fill(Qt.transparent)
         p = QPainter(img); r.render(p); p.end()
         img.save(str(out))
-    elif ext in RAW:
+        return out
+    Image, ImageOps = pil()
+    if ext in RAW:
         import rawpy
         with rawpy.imread(str(path)) as raw:
-            Image.fromarray(raw.postprocess(use_camera_wb=True)).save(out)
+            Image.fromarray(raw.postprocess(use_camera_wb=True)).save(out, compress_level=1)
     else:
-        ImageOps.exif_transpose(Image.open(path)).save(out)
+        ImageOps.exif_transpose(Image.open(path)).save(out, compress_level=1)
     return out
 
 class Player:
@@ -153,8 +192,8 @@ class Player:
         if video:
             self.qp.setSource(QUrl.fromLocalFile(file)); self.qp.play()
             return
-        movie = QMovie() if ready else QMovie(file)
-        if movie.isValid() and movie.frameCount() != 1:
+        movie = QMovie(file) if (ready is None and Path(file).suffix.lower() in ANIMATED) else None
+        if movie and movie.isValid() and movie.frameCount() != 1:
             self.movie = movie
             movie.jumpToFrame(0)
             movie.frameChanged.connect(lambda _: self.still.setPixmap(movie.currentPixmap()))
@@ -239,7 +278,6 @@ class Video(QGraphicsView):
         self.c, self.anchor = QPointF(), None
         self.m = Player(self)
         self.timer = QTimer(self, interval=16, timeout=self.ease)
-        self.timer.start()
 
     def drawBackground(self, p, rect):
         p.save(); p.resetTransform()
@@ -288,6 +326,7 @@ class Video(QGraphicsView):
             if self.z != self.tz:
                 self.z = self.tz; self.apply()
             self.sharpen(self.scale_now())
+            self.timer.stop()
             return
         self.z += (self.tz - self.z) * .25
         if self.tz == 0:
@@ -310,6 +349,8 @@ class Video(QGraphicsView):
         if self.tz * new < 0 or abs(new) < .1:
             new = 0.0
         self.tz = new
+        if not self.timer.isActive():
+            self.timer.start()
         self.win.toast("\ue71e", "Original view" if new == 0 else f"{2 ** new:.0%} of original")
 
     def resizeEvent(self, e):
@@ -447,28 +488,88 @@ ICONS = {"Open…": 0xE8E5, "Save as": 0xE792, "Print": 0xE749, "Copy": 0xE8C8, 
          "Open with": 0xE7AC, "Open in File Explorer": 0xEC50, "Delete": 0xE74D}
 
 _wall = {}
+_wall_loading = False
 
-def wallpaper_blur(size):
-    path = ""
-    if sys.platform == "win32":
-        buf = ctypes.create_unicode_buffer(520)
-        ctypes.windll.user32.SystemParametersInfoW(0x73, 520, buf, 0)
-        path = buf.value
-    key = (path, os.path.getmtime(path) if os.path.isfile(path) else 0, size.width(), size.height())
-    if key not in _wall:
-        pix = QPixmap(path) if path else QPixmap()
-        if not pix.isNull():
-            pix = pix.scaled(size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-            pix = pix.copy((pix.width() - size.width()) // 2, (pix.height() - size.height()) // 2,
-                           size.width(), size.height())
-            pix = pix.scaled(size / 48, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        _wall.clear(); _wall[key] = pix
-    return _wall[key]
+def _wall_cache_files():
+    base = Path(os.environ.get("LOCALAPPDATA", os.environ.get("TEMP", "."))) / "Viewer"
+    return base / "wall_thumb.png", base / "wall_meta.txt"
+
+def _compute_wallpaper_img(path, size):
+    reader = QImageReader(path)
+    src = reader.size()
+    if not src.isValid():
+        return QImage()
+    # Target tiny blurred thumbnail directly
+    tw, th = max(1, size.width() // 48), max(1, size.height() // 48)
+    # For JPEG/scalable formats, ask decoder for reduced size (DCT subsampling)
+    if src.width() > tw * 8 and src.height() > th * 8:
+        scaled = src.scaled(size.width(), size.height(), Qt.KeepAspectRatioByExpanding)
+        # Keep modest decode size so crop+blur is fast even on non-JPEG
+        if path.lower().endswith((".jpg", ".jpeg", ".jfif")):
+            reader.setScaledSize(scaled)
+    img = reader.read()
+    if img.isNull():
+        return QImage()
+    img = img.scaled(size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+    img = img.copy((img.width() - size.width()) // 2, (img.height() - size.height()) // 2,
+                   size.width(), size.height())
+    return img.scaled(tw, th, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+
+def _load_wallpaper_async(size, on_ready):
+    global _wall_loading
+    if _wall_loading:
+        return
+    _wall_loading = True
+    import threading
+
+    def work():
+        global _wall_loading
+        try:
+            path = ""
+            if sys.platform == "win32":
+                buf = ctypes.create_unicode_buffer(520)
+                ctypes.windll.user32.SystemParametersInfoW(0x73, 520, buf, 0)
+                path = buf.value
+            mtime = os.path.getmtime(path) if (path and os.path.isfile(path)) else 0
+            key = (path, mtime, size.width(), size.height())
+            if key in _wall:
+                return
+            thumb_file, meta_file = _wall_cache_files()
+            meta_str = f"{path}\n{mtime}\n{size.width()}\n{size.height()}"
+            img = QImage()
+            try:
+                if meta_file.is_file() and thumb_file.is_file() and meta_file.read_text(encoding="utf-8") == meta_str:
+                    img = QImage(str(thumb_file))
+            except OSError:
+                pass
+            if img.isNull() and path:
+                img = _compute_wallpaper_img(path, size)
+                if not img.isNull():
+                    try:
+                        thumb_file.parent.mkdir(parents=True, exist_ok=True)
+                        img.save(str(thumb_file), "PNG")
+                        meta_file.write_text(meta_str, encoding="utf-8")
+                    except OSError:
+                        pass
+            on_ready(key, img)
+        finally:
+            _wall_loading = False
+
+    threading.Thread(target=work, daemon=True).start()
+
+def wallpaper_blur(size, widget=None):
+    if _wall:
+        return next(iter(_wall.values()))
+    if widget is not None:
+        win = widget.window()
+        if hasattr(win, "request_wallpaper"):
+            win.request_wallpaper(size)
+    return QPixmap()
 
 def paint_mica(widget, p, lift=0):
     """Paint the part of the blurred wallpaper that lies behind this widget."""
     screen = widget.screen().geometry()
-    back = wallpaper_blur(screen.size())
+    back = wallpaper_blur(screen.size(), widget)
     p.fillRect(widget.rect(), QColor(32, 32, 32))
     if not back.isNull():
         at = widget.mapToGlobal(QPoint(0, 0)) - screen.topLeft()
@@ -550,6 +651,9 @@ class Pill(QLabel):
         super().paintEvent(e)
 
 class Window(QMainWindow):
+    _wall_ready = Signal(object, object)
+    _dir_ready = Signal(int, object, object)
+
     def __init__(self, path):
         # a normal window (not Qt frameless) keeps Windows' rounded corners and acrylic
         super().__init__(flags=Qt.Window | Qt.CustomizeWindowHint | Qt.WindowTitleHint)
@@ -557,7 +661,11 @@ class Window(QMainWindow):
         self.video_mode = False
         self.ahead = Prefetch()
         self.files, self.i, self.a, self.b = [], 0, None, None
+        self._scan_gen = 0
+        self.menu = None
         self.settings = QSettings("JoshViewer", "Viewer")
+        self._wall_ready.connect(self._on_wallpaper_ready)
+        self._dir_ready.connect(self._on_dir_ready)
         self.video = Video(self)
         self.setCentralWidget(self.video)
         area = QApplication.primaryScreen().availableGeometry()
@@ -635,15 +743,32 @@ class Window(QMainWindow):
         self.edge_cursor = False
         QApplication.instance().installEventFilter(self)
         self.open_button = QPushButton("Open image", self.video, clicked=self.pick, objectName="open")
-        self.build_menu()
         for key, fn in (("Left", lambda: self.step(-1)), ("Right", lambda: self.step(1)),
                         ("Space", self.toggle), ("F", self.fullscreen), ("F11", self.fullscreen), ("Esc", self.showNormal),
-                        ("[", self.mark_a), ("]", self.mark_b)):
+                        ("[", self.mark_a), ("]", self.mark_b),
+                        ("Ctrl+O", lambda: self.run(self.pick, "Open…")),
+                        ("Ctrl+S", lambda: self.run(self.save_as, "Save as")),
+                        ("Ctrl+P", lambda: self.run(self.print_, "Print")),
+                        ("Ctrl+C", lambda: self.run(self.copy, "Copy")),
+                        ("Ctrl+Shift+C", lambda: self.run(lambda: QApplication.clipboard().setText(f'"{self.path}"'), "Copy as path")),
+                        ("Ctrl+L", lambda: self.run(self.lock_screen, "Lock screen")),
+                        ("Ctrl+B", lambda: self.run(self.wallpaper, "Background")),
+                        ("Alt+Return", lambda: self.run(self.file_info, "File info")),
+                        ("Delete", lambda: self.run(self.delete, "Delete"))):
             QShortcut(QKeySequence(key), self, activated=fn)
         self.idle = QTimer(self, singleShot=True, interval=2000, timeout=self.hide_bars)
         self.tick = QTimer(self, interval=200, timeout=self.refresh); self.tick.start()
         if path:
             self.open(Path(path).resolve(), launched=True)
+
+    def request_wallpaper(self, size):
+        _load_wallpaper_async(size, lambda key, img: self._wall_ready.emit(key, img))
+
+    def _on_wallpaper_ready(self, key, img):
+        if not img.isNull():
+            _wall.clear()
+            _wall[key] = QPixmap.fromImage(img)
+            self.video.viewport().update()
 
     # ---- window frame ----
     def maximize(self):
@@ -654,7 +779,6 @@ class Window(QMainWindow):
         if sys.platform == "win32":
             self.acrylic()
         QTimer.singleShot(0, self.fit_window)
-        QTimer.singleShot(50, self.video.reset)
 
     def fit_window(self):
         """Shrink or grow the window to the photo so there is no frame around it."""
@@ -669,7 +793,7 @@ class Window(QMainWindow):
         w, h = round(m.width * k), round(m.height * k)
         x = area.x() + (area.width() - w) // 2
         y = area.y() + (area.height() - h) // 2
-        if sys.platform == "win32":
+        if sys.platform == "win32" and self.isVisible():
             # size the whole window in physical pixels, as we removed its frame
             r = screen.devicePixelRatio()
             ctypes.windll.user32.SetWindowPos(wintypes.HWND(int(self.winId())), None,
@@ -720,7 +844,7 @@ class Window(QMainWindow):
     def watch_cursor(self):
         if not self.isVisible() or QApplication.mouseButtons() != Qt.NoButton:
             return
-        inside = self.menu.isVisible() or self.cursor_inside()
+        inside = (self.menu is not None and self.menu.isVisible()) or self.cursor_inside()
         if inside != self.inside:
             self.inside = inside
             self.slide(inside)
@@ -769,16 +893,43 @@ class Window(QMainWindow):
     def open(self, path, launched=False):
         # video is only handled when the app was launched with one ("Open with")
         self.video_mode = launched and path.suffix.lower() in VIDEO
+        self._scan_gen += 1
         if self.video_mode:
             self.files = [path]
+            self.i = 0
+            self.reload()
         elif path.suffix.lower() in VIDEO:
             return self.error("To play or trim a video, use Open with on the file.")
         else:
-            self.files = sorted((p for p in path.parent.iterdir()
-                                 if p.suffix.lower() in MEDIA - VIDEO),
-                                key=lambda p: p.name.lower())
-        self.i = self.files.index(path) if path in self.files else 0
-        self.reload()
+            # Show the requested image immediately; scan sibling files after first paint
+            self.files = [path]
+            self.i = 0
+            gen = self._scan_gen
+            self.reload()
+            QTimer.singleShot(0, lambda p=path, g=gen: self._scan_siblings(p, g))
+
+    def _scan_siblings(self, path, gen):
+        import threading
+        def work():
+            try:
+                files = scan_media_dir(path.parent)
+            except OSError:
+                return
+            self._dir_ready.emit(gen, path, files)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_dir_ready(self, gen, path, files):
+        if gen != self._scan_gen or not files:
+            return
+        current = self.path
+        self.files = files
+        if current in files:
+            self.i = files.index(current)
+        elif path in files:
+            self.i = files.index(path)
+        else:
+            self.i = 0
+        self.prefetch()
 
     @property
     def path(self):
@@ -911,37 +1062,45 @@ class Window(QMainWindow):
         job.start(cmd[0], cmd[1:] + [out])
 
     # ---- menu ----
+    def _ensure_menu(self):
+        if self.menu is None:
+            self.build_menu()
+        return self.menu
+
     def build_menu(self):
         self.menu = AcrylicMenu(self)
-        def add(menu, text, fn, key=""):
+        def add(menu, text, fn):
             act = QAction(text, self)
             if text in ICONS:
                 act.setIcon(glyph_icon(chr(ICONS[text]), "#ff99a4" if text == "Delete" else "#ffffff"))
-            if key:
-                act.setShortcut(QKeySequence(key)); self.addAction(act)
             act.triggered.connect(lambda: self.run(fn, text))
             menu.addAction(act)
             return act
-        add(self.menu, "Open…", self.pick, "Ctrl+O")
-        add(self.menu, "Save as", self.save_as, "Ctrl+S")
-        add(self.menu, "Print", self.print_, "Ctrl+P")
-        add(self.menu, "Copy", self.copy, "Ctrl+C")
-        add(self.menu, "Copy as path", lambda: QApplication.clipboard().setText(f'"{self.path}"'), "Ctrl+Shift+C")
+        def open_with():
+            import subprocess
+            subprocess.Popen(["rundll32", "shell32.dll,OpenAs_RunDLL", str(self.path)])
+        def open_explorer():
+            import subprocess
+            subprocess.Popen(f'explorer /select,"{self.path}"')
+        add(self.menu, "Open…", self.pick)
+        add(self.menu, "Save as", self.save_as)
+        add(self.menu, "Print", self.print_)
+        add(self.menu, "Copy", self.copy)
+        add(self.menu, "Copy as path", lambda: QApplication.clipboard().setText(f'"{self.path}"'))
         sub = AcrylicMenu("Set as", self.menu)
         sub.setIcon(glyph_icon(chr(0xEB9F))); self.menu.addMenu(sub)
-        add(sub, "Lock screen", self.lock_screen, "Ctrl+L")
-        add(sub, "Background", self.wallpaper, "Ctrl+B")
-        add(self.menu, "File info", self.file_info, "Alt+Return")
+        add(sub, "Lock screen", self.lock_screen)
+        add(sub, "Background", self.wallpaper)
+        add(self.menu, "File info", self.file_info)
         add(self.menu, "Resize image", self.resize_image)
         self.menu.addSeparator()
-        add(self.menu, "Open with", lambda: subprocess.Popen(
-            ["rundll32", "shell32.dll,OpenAs_RunDLL", str(self.path)]))
-        add(self.menu, "Open in File Explorer", lambda: subprocess.Popen(f'explorer /select,"{self.path}"'))
+        add(self.menu, "Open with", open_with)
+        add(self.menu, "Open in File Explorer", open_explorer)
         self.menu.addSeparator()
-        add(self.menu, "Delete", self.delete, "Delete")
+        add(self.menu, "Delete", self.delete)
 
     def contextMenuEvent(self, e):
-        self.menu.popup(e.globalPos())
+        self._ensure_menu().popup(e.globalPos())
 
     def run(self, fn, name):
         if not self.path and name != "Open…":
@@ -967,12 +1126,13 @@ class Window(QMainWindow):
     def still(self):
         """Current picture; for videos and GIFs, the current frame."""
         if self.path.suffix.lower() in VIDEO | {".gif"}:
-            out = TMP / "frame.png"
+            out = tmp_dir() / "frame.png"
             self.video.m.command("screenshot-to-file", str(out), "video")
             return out
         return decode(self.path)
 
     def save_as(self):
+        import shutil
         Image, _ = pil()
         f, _ = QFileDialog.getSaveFileName(self, "Save as", str(self.path))
         if f and Path(f).resolve() != self.path:
@@ -1003,7 +1163,7 @@ class Window(QMainWindow):
             return str(self.path)
         # Windows cannot use this format, so keep one hidden converted file
         Image, _ = pil()
-        out = Path(os.environ.get("LOCALAPPDATA", TMP)) / "Viewer" / "wallpaper.png"
+        out = Path(os.environ.get("LOCALAPPDATA") or tmp_dir()) / "Viewer" / "wallpaper.png"
         out.parent.mkdir(parents=True, exist_ok=True)
         Image.open(self.still()).convert("RGB").save(out)
         return str(out)
@@ -1013,6 +1173,7 @@ class Window(QMainWindow):
             raise OSError("Windows did not accept the background.")
 
     def lock_screen(self):
+        import asyncio
         from winrt.windows.storage import StorageFile
         from winrt.windows.system.userprofile import LockScreen
         path = self.picture_for_windows()
@@ -1059,8 +1220,10 @@ class Window(QMainWindow):
     def closeEvent(self, e):
         self.video.m.command("stop")
         self.hide()
-        self.ahead.pool.shutdown(cancel_futures=True)
-        shutil.rmtree(TMP, ignore_errors=True)
+        self.ahead.shutdown()
+        if _TMP is not None:
+            import shutil
+            shutil.rmtree(_TMP, ignore_errors=True)
         e.accept()
 
 if __name__ == "__main__":
