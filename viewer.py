@@ -4,6 +4,8 @@ Put ffmpeg.exe on PATH (only needed for trimming).
 """
 import asyncio, ctypes, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 from ctypes import wintypes
 
 
@@ -26,7 +28,63 @@ VIDEO = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".wmv", ".m4v", ".ts"}
 MEDIA = VIDEO | CONVERT | {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".ico", ".jfif"}
 TMP = Path(tempfile.mkdtemp(prefix="viewer_"))
 
+def screen_cap(widget):
+    screen = widget.screen()
+    return int(max(screen.size().width(), screen.size().height()) * screen.devicePixelRatio())
+
+def read_image(file, cap):
+    """Decode at screen size: (image, real size, was reduced, file)."""
+    reader = QImageReader(file); reader.setAutoTransform(True)
+    reader.setAllocationLimit(1024)
+    size = reader.size()
+    turned = reader.transformation() & QImageIOHandler.TransformationRotate90
+    real = size.transposed() if turned else size
+    reduced = size.isValid() and max(size.width(), size.height()) > cap
+    if reduced:
+        reader.setScaledSize(size.scaled(cap, cap, Qt.KeepAspectRatio))
+    return reader.read(), real, reduced, file
+
+class Prefetch:
+    """Decodes the neighbouring photos on a background thread."""
+    def __init__(self):
+        self.pool, self.jobs = ThreadPoolExecutor(max_workers=1), {}
+
+    def key(self, path):
+        return str(path), path.stat().st_mtime_ns
+
+    def want(self, paths, cap):
+        keep = {}
+        for path in paths:
+            if path.suffix.lower() in VIDEO | {".gif", ".webp"}:
+                continue
+            try:
+                key = self.key(path)
+            except OSError:
+                continue
+            keep[key] = self.jobs.get(key) or self.pool.submit(
+                lambda p=path: read_image(str(decode(p)), cap))
+        for key, job in self.jobs.items():
+            if key not in keep:
+                job.cancel()
+        self.jobs = keep  # nothing else stays in memory
+
+    def take(self, path):
+        try:
+            job = self.jobs.get(self.key(path))
+            if job is None or job.cancel():  # not started yet: just load it now
+                return None
+            ready = job.result()
+            return None if ready[0].isNull() else ready
+        except Exception:
+            return None
+
+_decoding = Lock()
+
 def decode(path):
+    with _decoding:
+        return convert(path)
+
+def convert(path):
     """Return a file that Qt can both read."""
     ext = path.suffix.lower()
     if ext not in CONVERT:
@@ -84,7 +142,7 @@ class Player:
         self.view.win.fit_window()
         self.view.reset()
 
-    def play(self, file):
+    def play(self, file, ready=None):
         self.command("stop")
         video = Path(file).suffix.lower() in VIDEO
         if video:
@@ -95,7 +153,7 @@ class Player:
         if video:
             self.qp.setSource(QUrl.fromLocalFile(file)); self.qp.play()
             return
-        movie = QMovie(file)
+        movie = QMovie() if ready else QMovie(file)
         if movie.isValid() and movie.frameCount() != 1:
             self.movie = movie
             movie.jumpToFrame(0)
@@ -104,18 +162,9 @@ class Player:
             pix = movie.currentPixmap()
             movie.start()
         else:
-            reader = QImageReader(file); reader.setAutoTransform(True)
-            reader.setAllocationLimit(1024)
-            size = reader.size()
-            screen = self.view.screen()
-            cap = max(screen.size().width(), screen.size().height()) * screen.devicePixelRatio()
-            self.real = size
-            if reader.transformation() & QImageIOHandler.TransformationRotate90:
-                self.real = size.transposed()
-            if size.isValid() and max(size.width(), size.height()) > cap:
-                reader.setScaledSize(size.scaled(int(cap), int(cap), Qt.KeepAspectRatio))
-                self.full_file = file
-            pix = QPixmap.fromImage(reader.read())
+            img, self.real, reduced, _ = ready or read_image(file, screen_cap(self.view))
+            self.full_file = file if reduced else None
+            pix = QPixmap.fromImage(img)
             if pix.isNull():
                 raise ValueError("This image could not be read.")
         self.source = pix
@@ -506,6 +555,7 @@ class Window(QMainWindow):
         super().__init__(flags=Qt.Window | Qt.CustomizeWindowHint | Qt.WindowTitleHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.video_mode = False
+        self.ahead = Prefetch()
         self.files, self.i, self.a, self.b = [], 0, None, None
         self.settings = QSettings("JoshViewer", "Viewer")
         self.video = Video(self)
@@ -741,12 +791,21 @@ class Window(QMainWindow):
         self.a = self.b = None
         self.video.reset()
         try:
-            self.video.m.play(str(decode(self.path)))
+            ready = self.ahead.take(self.path)
+            self.video.m.play(ready[3] if ready else str(decode(self.path)), ready)
             self.video.m.pause = False
         except Exception as e:
             self.error(e)
         self.setWindowTitle(self.path.name); self.title.setText(self.path.name)
         self.place()
+        QTimer.singleShot(50, self.prefetch)
+
+    def prefetch(self):
+        n = len(self.files)
+        if n > 1 and not self.video_mode:
+            near = {(self.i + d) % n for d in (1, 2, -1)} - {self.i}
+            order = sorted(near, key=lambda j: (j - self.i) % n)
+            self.ahead.want([self.files[j] for j in order], screen_cap(self.video))
 
     def show_at(self, i):
         self.i = i; self.reload()
@@ -999,6 +1058,8 @@ class Window(QMainWindow):
 
     def closeEvent(self, e):
         self.video.m.command("stop")
+        self.hide()
+        self.ahead.pool.shutdown(cancel_futures=True)
         shutil.rmtree(TMP, ignore_errors=True)
         e.accept()
 

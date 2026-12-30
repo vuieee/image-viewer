@@ -3,6 +3,12 @@
 > [!NOTE]
 > This is an early personal project for Windows 11. Expect rough edges.
 
+# Preview
+
+![Viewer opened](assets/viewerdisplayed.png)
+
+![Viewer showing a sample image](assets/viewerdisplaying.png)
+
 # In Development
 
 - A minimal, borderless image viewer with Mica, smooth zoom and a clean right-click menu.
