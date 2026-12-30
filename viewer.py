@@ -462,7 +462,7 @@ class Window(QMainWindow):
           QPushButton#win,QPushButton#close{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-size:10px;color:white;border:0;padding:0;background:transparent}
           QPushButton#win:hover{background:rgba(255,255,255,24);color:white}
           QPushButton#close:hover{background:#c42b1c;color:white}
-          #top QLabel{font-weight:700;font-size:12px}
+          #top QLabel{font-size:12px}
           #bar{background:rgba(0,0,0,170)} #bar QLabel,#top QLabel{color:white}
           #top{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(0,0,0,170),stop:1 rgba(0,0,0,0))}
           QPushButton#icon{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-size:14px;padding:8px 14px}
@@ -947,7 +947,7 @@ if __name__ == "__main__":
     if hasattr(app.styleHints(), "setColorScheme"):
         app.styleHints().setColorScheme(Qt.ColorScheme.Dark)
     if sys.platform == "win32":
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Joshua.Viewer")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("vuieee.Viewer")
     app.setWindowIcon(QIcon(str(Path(getattr(sys, "_MEIPASS", HERE)) / "viewer.ico")))
     app.setQuitOnLastWindowClosed(False)
     app.aboutToQuit.connect(lambda: shutil.rmtree(TMP, ignore_errors=True))

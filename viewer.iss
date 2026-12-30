@@ -2,9 +2,10 @@
 AppId=JoshuaViewer
 AppName=Viewer
 AppVersion=1.0.0
-AppPublisher=Joshua Reed O. Elopre
+AppPublisher=vuieee
+AppPublisherURL=https://github.com/vuieee/image-viewer
 DefaultDirName={autopf}\Viewer
-DisableDirPage=no
+DisableDirPage=auto
 DisableProgramGroupPage=yes
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
@@ -13,10 +14,17 @@ OutputBaseFilename=ViewerSetup
 SetupIconFile=viewer.ico
 UninstallDisplayIcon={app}\Viewer.exe
 ChangesAssociations=yes
-CloseApplications=yes
+CloseApplications=force
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+
+[Tasks]
+Name: "warm"; Description: "Start with Windows, so the first photo opens instantly (uses some memory)"
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\_internal"
+Type: dirifempty; Name: "{app}"
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
@@ -28,11 +36,12 @@ Source: "dist\Viewer\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Name: "{autoprograms}\Viewer"; Filename: "{app}\Viewer.exe"
 
 [Registry]
+Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Viewer"; ValueData: """{app}\Viewer.exe"" --background"; Tasks: warm; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Viewer.File\shell\open\command"; ValueType: string; ValueData: """{app}\Viewer.exe"" ""%1"""
 Root: HKA; Subkey: "Software\Classes\Viewer.File\DefaultIcon"; ValueType: string; ValueData: "{app}\Viewer.exe,0"
 Root: HKA; Subkey: "Software\Classes\Viewer.File"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Viewer\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Viewer"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Viewer\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Photo and video viewer"
+Root: HKA; Subkey: "Software\Viewer\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Photo viewer"
 Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Viewer"; ValueData: "Software\Viewer\Capabilities"; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Viewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpg"; ValueData: "Viewer.File"
 Root: HKA; Subkey: "Software\Classes\.jpg\OpenWithProgids"; ValueType: string; ValueName: "Viewer.File"; ValueData: ""; Flags: uninsdeletevalue
@@ -80,24 +89,67 @@ Root: HKA; Subkey: "Software\Viewer\Capabilities\FileAssociations"; ValueType: s
 Root: HKA; Subkey: "Software\Classes\.rw2\OpenWithProgids"; ValueType: string; ValueName: "Viewer.File"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Viewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".raf"; ValueData: "Viewer.File"
 Root: HKA; Subkey: "Software\Classes\.raf\OpenWithProgids"; ValueType: string; ValueName: "Viewer.File"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Viewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mp4"; ValueData: "Viewer.File"
-Root: HKA; Subkey: "Software\Classes\.mp4\OpenWithProgids"; ValueType: string; ValueName: "Viewer.File"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Viewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mkv"; ValueData: "Viewer.File"
-Root: HKA; Subkey: "Software\Classes\.mkv\OpenWithProgids"; ValueType: string; ValueName: "Viewer.File"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Viewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".webm"; ValueData: "Viewer.File"
-Root: HKA; Subkey: "Software\Classes\.webm\OpenWithProgids"; ValueType: string; ValueName: "Viewer.File"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Viewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mov"; ValueData: "Viewer.File"
-Root: HKA; Subkey: "Software\Classes\.mov\OpenWithProgids"; ValueType: string; ValueName: "Viewer.File"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Viewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".avi"; ValueData: "Viewer.File"
-Root: HKA; Subkey: "Software\Classes\.avi\OpenWithProgids"; ValueType: string; ValueName: "Viewer.File"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Viewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wmv"; ValueData: "Viewer.File"
-Root: HKA; Subkey: "Software\Classes\.wmv\OpenWithProgids"; ValueType: string; ValueName: "Viewer.File"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Viewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m4v"; ValueData: "Viewer.File"
-Root: HKA; Subkey: "Software\Classes\.m4v\OpenWithProgids"; ValueType: string; ValueName: "Viewer.File"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Viewer\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ts"; ValueData: "Viewer.File"
-Root: HKA; Subkey: "Software\Classes\.ts\OpenWithProgids"; ValueType: string; ValueName: "Viewer.File"; ValueData: ""; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\Viewer.exe"; Description: "Open Viewer"; Flags: postinstall nowait skipifsilent
 Filename: "{app}"; Description: "Show the installation folder"; Flags: postinstall shellexec skipifsilent unchecked
-Filename: "ms-settings:defaultapps?registeredAppMachine=Viewer"; Description: "Choose default file types"; Flags: postinstall shellexec skipifsilent
+
+[Code]
+// the background copy locks its files, so stop it and wait
+procedure StopViewer;
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /t /im Viewer.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(1500);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopViewer;
+  Result := '';
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  StopViewer;
+  Result := True;
+end;
+
+procedure CurStepChanged(Step: TSetupStep);
+var
+  Code: Integer;
+begin
+  if (Step = ssDone) and not WizardSilent then
+    if MsgBox('Make Viewer your default image viewer?' + #13#10#13#10 +
+              'Windows will open Viewer''s settings page. Click "Set default" there.',
+              mbConfirmation, MB_YESNO) = IDYES then
+      ShellExecAsOriginalUser('open', 'ms-settings:defaultapps?registeredAppMachine=Viewer',
+                              '', '', SW_SHOWNORMAL, ewNoWait, Code);
+end;
+
+// also remove the "Open with" history Windows keeps for this user
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+var
+  Types, Ext, Key, Data: String;
+  Names: TArrayOfString;
+  I, P: Integer;
+begin
+  if Step <> usPostUninstall then Exit;
+  Types := 'jpg jpeg jfif png gif bmp webp avif heic heif tif tiff svg ico psd cr2 cr3 nef arw dng orf rw2 raf ';
+  while Length(Types) > 0 do
+  begin
+    P := Pos(' ', Types);
+    Ext := Copy(Types, 1, P - 1);
+    Delete(Types, 1, P);
+    Key := 'Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.' + Ext;
+    RegDeleteValue(HKCU, Key + '\OpenWithProgids', 'Viewer.File');
+    if RegGetValueNames(HKCU, Key + '\OpenWithList', Names) then
+      for I := 0 to GetArrayLength(Names) - 1 do
+        if RegQueryStringValue(HKCU, Key + '\OpenWithList', Names[I], Data) then
+          if CompareText(Data, 'Viewer.exe') = 0 then
+            RegDeleteValue(HKCU, Key + '\OpenWithList', Names[I]);
+  end;
+  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\Applications\Viewer.exe');
+  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\JoshViewer');
+end;

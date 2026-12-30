@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(filevers=(1, 0, 0, 0), prodvers=(1, 0, 0, 0)),
   kids=[StringFileInfo([StringTable('040904B0', [
-          StringStruct('CompanyName', 'Joshua Reed O. Elopre'),
+          StringStruct('CompanyName', 'vuieee'),
           StringStruct('FileDescription', 'Viewer'),
           StringStruct('ProductName', 'Viewer'),
           StringStruct('ProductVersion', '1.0.0'),
