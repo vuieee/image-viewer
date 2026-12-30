@@ -13,6 +13,7 @@ OutputDir=release
 OutputBaseFilename=ViewerSetup
 SetupIconFile=viewer.ico
 UninstallDisplayIcon={app}\Viewer.exe
+UninstallDisplayName=Viewer
 ChangesAssociations=yes
 CloseApplications=force
 Compression=lzma2
