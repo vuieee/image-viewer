@@ -617,19 +617,35 @@ def blurred(pix):
     return QPixmap.fromImage(img)
 
 def apply_dwm_acrylic(hwnd):
-    """Enable native Windows 11 DWM Acrylic (DWMSBT_TRANSIENTWINDOW) on a popup/menu window."""
+    """Enable native Windows 11 GPU Acrylic blur on a popup/menu window."""
     if sys.platform != "win32":
         return False
     try:
-        dwm = ctypes.windll.dwmapi
         hwnd = wintypes.HWND(int(hwnd))
-        # Dark mode (20=1), rounded corners (33=2), border (34=default/subtle), transient acrylic backdrop (38=3)
-        for attr, value in ((20, 1), (33, 2), (38, 3)):
+        dwm = ctypes.windll.dwmapi
+        # Dark mode (20=1) and native rounded corners (33=2)
+        for attr, value in ((20, 1), (33, 2)):
             v = ctypes.c_int(value)
             dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))
-        margins = (ctypes.c_int * 4)(-1, -1, -1, -1)
-        dwm.DwmExtendFrameIntoClientArea(hwnd, margins)
-        return True
+        # SetWindowCompositionAttribute works cleanly with Qt's WA_TranslucentBackground popups
+        class ACCENT_POLICY(ctypes.Structure):
+            _fields_ = [
+                ("AccentState", ctypes.c_int),
+                ("AccentFlags", ctypes.c_int),
+                ("GradientColor", ctypes.c_uint),  # ABGR
+                ("AnimationId", ctypes.c_int),
+            ]
+        class WINDOWCOMPOSITIONATTRIBDATA(ctypes.Structure):
+            _fields_ = [
+                ("Attribute", ctypes.c_int),
+                ("Data", ctypes.POINTER(ACCENT_POLICY)),
+                ("SizeOfData", ctypes.c_size_t),
+            ]
+        # ACCENT_ENABLE_ACRYLICBLURBEHIND = 4, ABGR tint #202024 at ~56% alpha (0x8F)
+        accent = ACCENT_POLICY(4, 2, 0x8F242020, 0)
+        data = WINDOWCOMPOSITIONATTRIBDATA(19, ctypes.pointer(accent), ctypes.sizeof(accent))
+        ok = bool(ctypes.windll.user32.SetWindowCompositionAttribute(hwnd, ctypes.byref(data)))
+        return ok
     except Exception:
         return False
 
@@ -638,7 +654,7 @@ def paint_acrylic(widget, p, back):
         paint_mica(widget, p, 14)
     else:
         p.drawPixmap(widget.rect(), back)
-        p.fillRect(widget.rect(), QColor(30, 30, 34, 165))
+        p.fillRect(widget.rect(), QColor(30, 30, 34, 140))
     p.drawTiledPixmap(widget.rect(), grain())
 
 class AcrylicMenu(QMenu):
@@ -656,11 +672,12 @@ class AcrylicMenu(QMenu):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         if self._native_acrylic:
-            # Clear to transparent so Windows 11 DWM Desktop Acrylic shows through cleanly
+            # Clear Qt buffer to transparent so Windows' live GPU Acrylic blur shows through directly
             p.setCompositionMode(QPainter.CompositionMode_Source)
-            p.fillRect(self.rect(), QColor(32, 32, 36, 150))
+            p.fillRect(self.rect(), QColor(0, 0, 0, 0))
             p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-            p.end()
+            path = QPainterPath(); path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
+            p.setPen(QColor(255, 255, 255, 36)); p.drawPath(path); p.end()
         else:
             path = QPainterPath(); path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
             p.setClipPath(path)
