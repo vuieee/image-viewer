@@ -27,7 +27,3 @@ Contributions are welcome. Open an issue to report a bug or suggest a change, or
 ## Thanks to All Contributors
 
 [![Contributors](https://contrib.rocks/image?repo=vuieee/image-viewer)](https://github.com/vuieee/image-viewer/graphs/contributors)
-
-## Contributor Milestones
-
-- 2026/12: First version of the viewer and installer, written with help from Claude.
