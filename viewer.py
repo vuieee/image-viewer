@@ -5,6 +5,26 @@ Put ffmpeg.exe on PATH (only needed for trimming).
 import asyncio, ctypes, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 from ctypes import wintypes
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+
+PIPE = "JoshuaViewer-" + os.environ.get("USERNAME", "")
+
+def hand_over():
+    sock = QLocalSocket()
+    sock.connectToServer(PIPE)
+    if not sock.waitForConnected(150):
+        return False
+    args = sys.argv[1:]
+    if args != ["--background"]:
+        if sys.platform == "win32":
+            ctypes.windll.user32.AllowSetForegroundWindow(-1)
+        sock.write((str(Path(args[0]).resolve()) if args else " ").encode())
+        sock.waitForBytesWritten(1000)
+    sock.disconnectFromServer()
+    return True
+
+if __name__ == "__main__" and hand_over():
+    sys.exit()
 
 HERE = Path(__file__).resolve().parent
 os.environ["PATH"] = f"{HERE}{os.pathsep}{os.environ['PATH']}"
@@ -12,8 +32,6 @@ os.environ["PATH"] = f"{HERE}{os.pathsep}{os.environ['PATH']}"
 from PySide6.QtCore import *
 from PySide6.QtGui import *
 from PySide6.QtWidgets import *
-from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
-from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 
 def pil():
     from PIL import Image, ImageOps
@@ -56,14 +74,19 @@ class Player:
         self.width = self.height = 0
         self.still = QGraphicsPixmapItem()
         self.still.setTransformationMode(Qt.SmoothTransformation)
-        self.clip = QGraphicsVideoItem()
-        view.scene().addItem(self.still); view.scene().addItem(self.clip)
+        self.clip = None
+        view.scene().addItem(self.still)
         self.qp, self.source = None, None
-        self.clip.nativeSizeChanged.connect(self.sized)
 
     def make_player(self):
         if self.qp:
             return
+        global QMediaPlayer
+        from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
+        from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
+        self.clip = QGraphicsVideoItem()
+        self.view.scene().addItem(self.clip)
+        self.clip.nativeSizeChanged.connect(self.sized)
         self.qp, self.audio = QMediaPlayer(self.view), QAudioOutput(self.view)
         self.qp.setAudioOutput(self.audio)
         self.qp.setVideoOutput(self.clip)
@@ -82,9 +105,12 @@ class Player:
     def play(self, file):
         self.command("stop")
         video = Path(file).suffix.lower() in VIDEO
-        self.clip.setVisible(video); self.still.setVisible(not video)
         if video:
             self.make_player()
+        if self.clip:
+            self.clip.setVisible(video)
+        self.still.setVisible(not video)
+        if video:
             self.qp.setSource(QUrl.fromLocalFile(file)); self.qp.play()
             return
         movie = QMovie(file)
@@ -161,6 +187,11 @@ class Video(QGraphicsView):
         self.m = Player(self)
         self.timer = QTimer(self, interval=16, timeout=self.ease)
         self.timer.start()
+
+    def drawBackground(self, p, rect):
+        p.save(); p.resetTransform()
+        paint_mica(self.viewport(), p)
+        p.restore()
 
     def scale_now(self):
         x = self.viewport().width() / max(1, self.m.width)
@@ -320,18 +351,51 @@ class TrimSlider(QSlider):
     def mouseReleaseEvent(self, e):
         self.dragging = None
 
-def glyph_icon(glyph):
-    pix = QPixmap(32, 32); pix.fill(Qt.transparent)
+def glyph_icon(glyph, color="#ffffff"):
+    pix = QPixmap(64, 64); pix.setDevicePixelRatio(4); pix.fill(Qt.transparent)
     p = QPainter(pix)
-    f = QFont("Segoe Fluent Icons"); f.setPixelSize(26)
-    p.setFont(f); p.setPen(Qt.white)
-    p.drawText(pix.rect(), Qt.AlignCenter, glyph); p.end()
+    p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+    f = QFont("Segoe Fluent Icons"); f.setPixelSize(16); f.setHintingPreference(QFont.PreferNoHinting)
+    p.setFont(f); p.setPen(QColor(color))
+    p.drawText(QRectF(0, 0, 16, 16), Qt.AlignCenter, glyph); p.end()
     return QIcon(pix)
 
-ICONS = {"Open…": 0xE8E5, "Save as": 0xE74E, "Print": 0xE749, "Copy": 0xE8C8, "Copy as path": 0xE8C8,
+ICONS = {"Open…": 0xE8E5, "Save as": 0xE792, "Print": 0xE749, "Copy": 0xE8C8, "Copy as path": 0xE71B,
          "Share": 0xE72D, "Lock screen": 0xE72E, "Background": 0xE91B, "File info": 0xE946,
          "Resize image": 0xE740, "Add or remove favorite": 0xEB51, "Show filmstrip": 0xE8A9,
-         "Open with": 0xE7AC, "Open in File Explorer": 0xE838, "Delete": 0xE74D}
+         "Open with": 0xE7AC, "Open in File Explorer": 0xEC50, "Delete": 0xE74D}
+
+_wall = {}
+
+def wallpaper_blur(size):
+    path = ""
+    if sys.platform == "win32":
+        buf = ctypes.create_unicode_buffer(520)
+        ctypes.windll.user32.SystemParametersInfoW(0x73, 520, buf, 0)
+        path = buf.value
+    key = (path, os.path.getmtime(path) if os.path.isfile(path) else 0, size.width(), size.height())
+    if key not in _wall:
+        pix = QPixmap(path) if path else QPixmap()
+        if not pix.isNull():
+            pix = pix.scaled(size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            pix = pix.copy((pix.width() - size.width()) // 2, (pix.height() - size.height()) // 2,
+                           size.width(), size.height())
+            pix = pix.scaled(size / 48, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        _wall.clear(); _wall[key] = pix
+    return _wall[key]
+
+def paint_mica(widget, p, lift=0):
+    """Paint the part of the blurred wallpaper that lies behind this widget."""
+    screen = widget.screen().geometry()
+    back = wallpaper_blur(screen.size())
+    p.fillRect(widget.rect(), QColor(32, 32, 32))
+    if not back.isNull():
+        at = widget.mapToGlobal(QPoint(0, 0)) - screen.topLeft()
+        kx, ky = back.width() / screen.width(), back.height() / screen.height()
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.drawPixmap(QRectF(widget.rect()), back, QRectF(at.x() * kx, at.y() * ky,
+                     widget.width() * kx, widget.height() * ky))
+        p.fillRect(widget.rect(), QColor(8 + lift, 10 + lift, 18 + lift, 210))
 
 _grain = []
 
@@ -348,26 +412,13 @@ class AcrylicMenu(QMenu):
         super().__init__(*args)
         self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.back = QPixmap()
-
-    def showEvent(self, e):
-        screen = QApplication.screenAt(self.pos()) or self.screen()
-        g = screen.geometry()
-        shot = screen.grabWindow(0, self.x() - g.x(), self.y() - g.y(), self.width(), self.height())
-        for _ in range(2):  # shrinking twice then stretching blurs it
-            shot = shot.scaled(max(1, shot.width() // 4), max(1, shot.height() // 4),
-                               Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        self.back = shot
-        super().showEvent(e)
 
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         path = QPainterPath(); path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
         p.setClipPath(path)
-        p.fillRect(self.rect(), QColor(44, 44, 44))  # never see-through
-        p.setOpacity(.16); p.drawPixmap(self.rect(), self.back); p.setOpacity(1)
-        p.drawTiledPixmap(self.rect(), grain())
+        paint_mica(self, p, 14)
         p.setPen(QColor(255, 255, 255, 55)); p.drawPath(path); p.end()
         super().paintEvent(e)
 
@@ -375,25 +426,14 @@ class Pill(QLabel):
     """Toast with a blurred copy of the picture behind it."""
     def __init__(self, view):
         super().__init__(view, objectName="toast")
-        self.view, self.back = view, QPixmap()
-
-    def snapshot(self):
-        area = self.geometry().translated(-self.view.viewport().pos())
-        shot = self.view.viewport().grab(area)
-        for _ in range(2):
-            shot = shot.scaled(max(1, shot.width() // 3), max(1, shot.height() // 3),
-                               Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        self.back = shot
-        self.update()
+        self.view = view
 
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         path = QPainterPath(); path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
         p.setClipPath(path)
-        p.fillRect(self.rect(), QColor(44, 44, 44))
-        p.drawPixmap(self.rect(), self.back)
-        p.fillRect(self.rect(), QColor(44, 44, 44, 150))
+        paint_mica(self, p, 14)
         p.setPen(QColor(255, 255, 255, 50)); p.drawPath(path); p.end()
         super().paintEvent(e)
 
@@ -419,6 +459,10 @@ class Window(QMainWindow):
           QDialog{background:#202020} QDialog QLabel{color:white;font-size:13px}
           QDialog QPushButton,QDialog QSpinBox{background:#2c2c2c;color:white;border:1px solid #454545;border-radius:4px;padding:6px 18px;font-size:13px}
           QDialog QPushButton:hover{background:#383838} QDialog QPushButton:default{border-color:#4cc2ff}
+          QPushButton#win,QPushButton#close{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-size:10px;color:white;border:0;padding:0;background:transparent}
+          QPushButton#win:hover{background:rgba(255,255,255,24);color:white}
+          QPushButton#close:hover{background:#c42b1c;color:white}
+          #top QLabel{font-weight:700;font-size:12px}
           #bar{background:rgba(0,0,0,170)} #bar QLabel,#top QLabel{color:white}
           #top{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(0,0,0,170),stop:1 rgba(0,0,0,0))}
           QPushButton#icon{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-size:14px;padding:8px 14px}
@@ -453,16 +497,17 @@ class Window(QMainWindow):
         self.title.setAttribute(Qt.WA_TransparentForMouseEvents)
         head.addWidget(self.title, 1)
         self.max_button = button(MAX, self.maximize)
-        for w in (button(MIN, self.showMinimized), self.max_button, button(CLOSE, self.close)):
+        close = button(CLOSE, self.close)
+        for w, name in ((button(MIN, self.showMinimized), "win"), (self.max_button, "win"), (close, "close")):
+            w.setObjectName(name); w.setFixedSize(46, 32)
             head.addWidget(w)
         self.shown, self.last_cursor = False, QCursor.pos()
         self.anims = []
         for w in (self.top, self.bar):
             anim = QPropertyAnimation(w, b"pos", self)
-            anim.setDuration(220); anim.setEasingCurve(QEasingCurve.OutCubic)
+            anim.setDuration(120); anim.setEasingCurve(QEasingCurve.OutCubic)
             self.anims.append(anim)
         self.pill = Pill(self.video)
-        self.blur = QTimer(self, interval=40, timeout=lambda: self.pill.snapshot() if self.pill.isVisible() else self.blur.stop())
         self.pill.setAttribute(Qt.WA_TransparentForMouseEvents)
         effect = QGraphicsOpacityEffect(self.pill); self.pill.setGraphicsEffect(effect)
         self.fade = QPropertyAnimation(effect, b"opacity", self)
@@ -470,6 +515,8 @@ class Window(QMainWindow):
         self.fade.finished.connect(lambda: self.fade.endValue() == 0 and self.pill.hide())
         self.pill.hide()
         self.pill_timer = QTimer(self, singleShot=True, interval=1200, timeout=lambda: self.fade_to(0))
+        self.inside = False
+        self.watch = QTimer(self, interval=30, timeout=self.watch_cursor); self.watch.start()
         self.video.viewport().setMouseTracking(True)
         self.edge_cursor = False
         QApplication.instance().installEventFilter(self)
@@ -547,15 +594,32 @@ class Window(QMainWindow):
                 return True, 0
         return False, 0
 
+    def cursor_inside(self):
+        if sys.platform != "win32":
+            return self.frameGeometry().contains(QCursor.pos())
+        # ask Windows: Qt's frame size is wrong once the title bar is removed
+        point, r = wintypes.POINT(), wintypes.RECT()
+        ctypes.windll.user32.GetCursorPos(ctypes.byref(point))
+        ctypes.windll.user32.GetWindowRect(wintypes.HWND(int(self.winId())), ctypes.byref(r))
+        return r.left <= point.x < r.right and r.top <= point.y < r.bottom
+
     def watch_cursor(self):
-        inside = self.frameGeometry().contains(QCursor.pos()) or self.menu.isVisible()
+        if not self.isVisible() or QApplication.mouseButtons() != Qt.NoButton:
+            return
+        inside = self.menu.isVisible() or self.cursor_inside()
         if inside != self.inside:
             self.inside = inside
             self.slide(inside)
             if inside:
                 self.idle.start()
 
+    def moveEvent(self, e):
+        super().moveEvent(e)
+        self.video.viewport().update()
+
     def hide_bars(self):
+        if not (self.isMaximized() or self.isFullScreen()) and self.cursor_inside():
+            return
         if self.bar.underMouse() or self.top.underMouse():
             self.idle.start()
         else:
@@ -669,7 +733,7 @@ class Window(QMainWindow):
             return
         self.shown = show
         h = self.video.height()
-        for anim, y in zip(self.anims, (0 if show else -36, h - 90 if show else h)):
+        for anim, y in zip(self.anims, (0 if show else -32, h - 90 if show else h)):
             anim.stop(); anim.setStartValue(anim.targetObject().pos())
             anim.setEndValue(QPoint(0, y)); anim.start()
 
@@ -681,7 +745,6 @@ class Window(QMainWindow):
         if self.pill.isHidden():
             self.pill.graphicsEffect().setOpacity(0)
             self.pill.show()
-        self.pill.snapshot(); self.blur.start()
         self.fade_to(1); self.pill_timer.start()
 
     def fade_to(self, value):
@@ -693,7 +756,7 @@ class Window(QMainWindow):
         w, h = self.video.width(), self.video.height()
         self.open_button.move((w - self.open_button.sizeHint().width()) // 2, h // 2)
         self.bar.setVisible(self.video_mode)
-        self.top.setGeometry(0, 0 if self.shown else -36, w, 36)
+        self.top.setGeometry(0, 0 if self.shown else -32, w, 32)
         self.bar.setGeometry(0, h - 90 if self.shown else h, w, 90)
 
     def resizeEvent(self, e):
@@ -729,7 +792,7 @@ class Window(QMainWindow):
         def add(menu, text, fn, key=""):
             act = QAction(text, self)
             if text in ICONS:
-                act.setIcon(glyph_icon(chr(ICONS[text])))
+                act.setIcon(glyph_icon(chr(ICONS[text]), "#ff99a4" if text == "Delete" else "#ffffff"))
             if key:
                 act.setShortcut(QKeySequence(key)); self.addAction(act)
             act.triggered.connect(lambda: self.run(fn, text))
@@ -864,8 +927,20 @@ class Window(QMainWindow):
         self.reload()
 
     def closeEvent(self, e):
+        e.ignore()
         self.video.m.command("stop")
-        shutil.rmtree(TMP, ignore_errors=True)
+        self.video.m.still.setPixmap(QPixmap())
+        self.files, self.video_mode = [], False
+        self.title.setText("Photos")
+        self.hide()
+        self.expire.start()
+
+    def present(self, path=None):
+        self.expire.stop()
+        if path:
+            self.open(Path(path), launched=True)
+        self.showNormal() if self.isMinimized() else self.show()
+        self.raise_(); self.activateWindow()
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
@@ -874,6 +949,25 @@ if __name__ == "__main__":
     if sys.platform == "win32":
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Joshua.Viewer")
     app.setWindowIcon(QIcon(str(Path(getattr(sys, "_MEIPASS", HERE)) / "viewer.ico")))
-    w = Window(sys.argv[1] if len(sys.argv) > 1 else None)
-    w.show()
+    app.setQuitOnLastWindowClosed(False)
+    app.aboutToQuit.connect(lambda: shutil.rmtree(TMP, ignore_errors=True))
+    background = sys.argv[1:] == ["--background"]
+    w = Window(None if background or len(sys.argv) < 2 else sys.argv[1])
+    # leave memory after 30 idle minutes, unless set to start with Windows
+    w.expire = QTimer(w, singleShot=True, interval=1800000, timeout=app.quit)
+    if background:
+        w.expire.setInterval(2**31 - 1)
+    else:
+        w.show()
+    server = QLocalServer()
+    QLocalServer.removeServer(PIPE)
+    server.listen(PIPE)
+    def incoming():
+        conn = server.nextPendingConnection()
+        def read():
+            w.present(bytes(conn.readAll()).decode().strip() or None)
+        conn.readyRead.connect(read)
+        if conn.bytesAvailable():
+            read()
+    server.newConnection.connect(incoming)
     sys.exit(app.exec())
