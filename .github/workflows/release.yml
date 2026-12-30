@@ -24,7 +24,7 @@ jobs:
           (Get-Content version.txt) -replace 'vers=\(1, 0, \d+, 0\)', "vers=(1, 0, $n, 0)" -replace "'1\.0\.\d+'", "'1.0.$n'" | Set-Content version.txt
 
       - run: |
-          python -m nuitka --standalone --assume-yes-for-downloads --enable-plugin=pyside6 --windows-console-mode=disable --output-filename=Viewer.exe --windows-icon-from-ico=viewer.ico --include-data-file=viewer.ico=viewer.ico --product-name=Viewer --file-version="1.0.${{ github.run_number }}.0" --product-version="1.0.${{ github.run_number }}.0" --include-module=winrt.windows.storage --include-module=winrt.windows.system.userprofile --nofollow-import-to=tkinter,unittest,pydoc,doctest viewer.py
+          python -m nuitka --standalone --assume-yes-for-downloads --enable-plugin=pyside6 --windows-console-mode=disable --output-filename=Viewer.exe --windows-icon-from-ico=viewer.ico --include-data-file=viewer.ico=viewer.ico --product-name=Viewer --file-version="1.0.${{ github.run_number }}.0" --product-version="1.0.${{ github.run_number }}.0" --include-package=winrt.windows.storage --include-package=winrt.windows.system.userprofile --include-package-data=winrt --noinclude-dlls=qt6pdf.dll --nofollow-import-to=tkinter,unittest,pydoc,doctest,PySide6.QtPdf,PySide6.QtQml,PySide6.QtQuick,PySide6.QtSql,PySide6.QtTest,PySide6.QtXml,PySide6.QtOpenGL,PySide6.QtWebEngineCore,PySide6.QtWebEngineWidgets,PySide6.Qt3DCore,PySide6.QtCharts,PySide6.QtDataVisualization viewer.py
       - name: Build installer
         run: |
           (Get-Content viewer.iss) -replace '^AppVersion=.*', 'AppVersion=1.0.${{ github.run_number }}' | Set-Content viewer.iss

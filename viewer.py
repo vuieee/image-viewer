@@ -616,12 +616,29 @@ def blurred(pix):
         img = img.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
     return QPixmap.fromImage(img)
 
+def apply_dwm_acrylic(hwnd):
+    """Enable native Windows 11 DWM Acrylic (DWMSBT_TRANSIENTWINDOW) on a popup/menu window."""
+    if sys.platform != "win32":
+        return False
+    try:
+        dwm = ctypes.windll.dwmapi
+        hwnd = wintypes.HWND(int(hwnd))
+        # Dark mode (20=1), rounded corners (33=2), border (34=default/subtle), transient acrylic backdrop (38=3)
+        for attr, value in ((20, 1), (33, 2), (38, 3)):
+            v = ctypes.c_int(value)
+            dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))
+        margins = (ctypes.c_int * 4)(-1, -1, -1, -1)
+        dwm.DwmExtendFrameIntoClientArea(hwnd, margins)
+        return True
+    except Exception:
+        return False
+
 def paint_acrylic(widget, p, back):
     if back.isNull():
         paint_mica(widget, p, 14)
     else:
         p.drawPixmap(widget.rect(), back)
-        p.fillRect(widget.rect(), QColor(24, 24, 28, 130))
+        p.fillRect(widget.rect(), QColor(30, 30, 34, 165))
     p.drawTiledPixmap(widget.rect(), grain())
 
 class AcrylicMenu(QMenu):
@@ -629,21 +646,26 @@ class AcrylicMenu(QMenu):
         super().__init__(*args)
         self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self._native_acrylic = False
 
     def showEvent(self, e):
-        screen = QApplication.screenAt(self.pos()) or self.screen()
-        g = screen.geometry()
-        self.back = blurred(screen.grabWindow(0, self.x() - g.x(), self.y() - g.y(),
-                                              self.width(), self.height()))
+        self._native_acrylic = apply_dwm_acrylic(self.winId())
         super().showEvent(e)
 
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        path = QPainterPath(); path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
-        p.setClipPath(path)
-        paint_acrylic(self, p, getattr(self, "back", QPixmap()))
-        p.setPen(QColor(255, 255, 255, 42)); p.drawPath(path); p.end()
+        if self._native_acrylic:
+            # Clear to transparent so Windows 11 DWM Desktop Acrylic shows through cleanly
+            p.setCompositionMode(QPainter.CompositionMode_Source)
+            p.fillRect(self.rect(), QColor(32, 32, 36, 150))
+            p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+            p.end()
+        else:
+            path = QPainterPath(); path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
+            p.setClipPath(path)
+            p.fillRect(self.rect(), QColor(34, 34, 38, 225))
+            p.setPen(QColor(255, 255, 255, 38)); p.drawPath(path); p.end()
         super().paintEvent(e)
 
 class Pill(QLabel):
@@ -669,6 +691,7 @@ class Pill(QLabel):
 class Window(QMainWindow):
     _wall_ready = Signal(object, object)
     _dir_ready = Signal(int, object, object)
+    _img_ready = Signal(int, object, object)
 
     def __init__(self, path):
         # a normal window (not Qt frameless) keeps Windows' rounded corners and acrylic
@@ -678,6 +701,7 @@ class Window(QMainWindow):
         self.ahead = Prefetch()
         self.files, self.i, self.a, self.b = [], 0, None, None
         self._scan_gen = 0
+        self._load_gen = 0
         self.menu = None
         self._deferred_ready = False
         self.pill = None
@@ -688,6 +712,7 @@ class Window(QMainWindow):
         self.watch = None
         self._wall_ready.connect(self._on_wallpaper_ready)
         self._dir_ready.connect(self._on_dir_ready)
+        self._img_ready.connect(self._on_img_ready)
         self.video = Video(self)
         self.setCentralWidget(self.video)
         area = QApplication.primaryScreen().availableGeometry()
@@ -715,9 +740,9 @@ class Window(QMainWindow):
           QSlider::sub-page:horizontal{background:#4cc2ff}
           QSlider::handle:horizontal{width:12px;margin:-5px 0;border-radius:6px;background:white}
           QMenu{background:transparent;color:white;padding:4px;border:0}
-          QMenu::separator{height:1px;background:rgba(255,255,255,26);margin:4px 8px}
+          QMenu::separator{height:1px;background:rgba(255,255,255,24);margin:4px 8px}
           QMenu::item{padding:8px 24px 8px 10px;margin:1px 2px;border-radius:4px;background:transparent}
-          QMenu::icon{padding-left:10px} QMenu::item:selected{background:rgba(255,255,255,28)}
+          QMenu::icon{padding-left:10px} QMenu::item:selected{background:rgba(255,255,255,22)}
           QMenu::item:disabled{color:rgba(255,255,255,110)}""")
         self.top = TitleBar(self.video, objectName="top")
         head = QHBoxLayout(self.top); head.setContentsMargins(12, 0, 0, 0); head.setSpacing(0)
@@ -965,7 +990,21 @@ class Window(QMainWindow):
     def path(self):
         return self.files[self.i] if self.files else None
 
+    def _on_img_ready(self, gen, ready, err):
+        if gen != self._load_gen:
+            return
+        if err is not None:
+            return self.error(err)
+        try:
+            self.video.m.play(ready[3], ready)
+            self.video.m.pause = False
+        except Exception as e:
+            self.error(e)
+        self.place()
+        QTimer.singleShot(50, self.prefetch)
+
     def reload(self):
+        self._load_gen += 1
         if not self.path:
             self.video.m.command("stop"); self.video.m.still.setPixmap(QPixmap())
             self.open_button.setVisible(True)
@@ -973,13 +1012,34 @@ class Window(QMainWindow):
         self.open_button.setVisible(False)
         self.a = self.b = None
         self.video.reset()
+        path = self.path
+        self.setWindowTitle(path.name); self.title.setText(path.name)
+        ready = self.ahead.take(path)
+        ext = path.suffix.lower()
+        if ready is None and ext not in VIDEO | ANIMATED:
+            try:
+                large = ext in CONVERT or path.stat().st_size > 4 * 1024 * 1024
+            except OSError:
+                large = False
+            if large:
+                # Decode giant / converted images off the UI thread so the window appears immediately
+                gen = self._load_gen
+                cap = screen_cap(self.video)
+                import threading
+                def work():
+                    try:
+                        res = read_image(str(decode(path)), cap)
+                        self._img_ready.emit(gen, res, None)
+                    except Exception as ex:
+                        self._img_ready.emit(gen, None, ex)
+                threading.Thread(target=work, daemon=True).start()
+                self.place()
+                return
         try:
-            ready = self.ahead.take(self.path)
-            self.video.m.play(ready[3] if ready else str(decode(self.path)), ready)
+            self.video.m.play(ready[3] if ready else str(decode(path)), ready)
             self.video.m.pause = False
         except Exception as e:
             self.error(e)
-        self.setWindowTitle(self.path.name); self.title.setText(self.path.name)
         self.place()
         QTimer.singleShot(50, self.prefetch)
 
