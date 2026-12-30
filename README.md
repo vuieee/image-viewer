@@ -1,7 +1,6 @@
 # Image Viewer for Windows
 
 [![Latest Release](https://img.shields.io/github/v/release/vuieee/image-viewer?color=%230567ff&label=Latest%20Release&style=for-the-badge)](https://github.com/vuieee/image-viewer/releases/latest)
-[![Total Downloads](https://img.shields.io/github/downloads/vuieee/image-viewer/total?label=Total%20Downloads&style=for-the-badge)](https://github.com/vuieee/image-viewer/releases)
 
 > [!NOTE]
 > This is an early personal project for Windows 11. Expect rough edges.
