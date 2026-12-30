@@ -19,7 +19,7 @@ The setup is not code-signed, so Windows may warn you. Click **More info**, then
 
 After installing, choose Viewer for your image types in **Settings > Apps > Default apps**. To remove it, uninstall **Viewer** from **Installed apps**.
 
-## 💖 Support
+## Support
 
 If you find Image Viewer helpful, please consider giving it a ⭐️ to show your support!
 
@@ -27,10 +27,10 @@ If you find Image Viewer helpful, please consider giving it a ⭐️ to show you
 
 Contributions are welcome. Open an issue to report a bug or suggest a change, or send a pull request.
 
-## 🏅 Thanks to All Contributors
+## Thanks to All Contributors
 
 [![Contributors](https://contrib.rocks/image?repo=vuieee/image-viewer)](https://github.com/vuieee/image-viewer/graphs/contributors)
 
-## 📜 Contributor Milestones
+## Contributor Milestones
 
 - 2026/12: First version of the viewer and installer, written with help from Claude.
