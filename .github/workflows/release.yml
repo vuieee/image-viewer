@@ -23,7 +23,7 @@ jobs:
           $n = "${{ github.run_number }}"
           (Get-Content version.txt) -replace 'vers=\(1, 0, \d+, 0\)', "vers=(1, 0, $n, 0)" -replace "'1\.0\.\d+'", "'1.0.$n'" | Set-Content version.txt
 
-      - run: pyinstaller --noconfirm --noconsole --onedir --name Viewer --icon viewer.ico --version-file version.txt --add-data "viewer.ico;." --hidden-import winrt.windows.storage --hidden-import winrt.windows.system.userprofile viewer.py
+      - run: pyinstaller --noconfirm --noconsole --onedir --name Viewer --icon viewer.ico --version-file version.txt --add-data "viewer.ico;." --hidden-import winrt.windows.storage --hidden-import winrt.windows.system.userprofile --exclude-module tkinter --exclude-module unittest --exclude-module pydoc --exclude-module doctest --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick --exclude-module PySide6.QtSql --exclude-module PySide6.QtTest --exclude-module PySide6.QtXml --exclude-module PySide6.QtOpenGL --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineWidgets --exclude-module PySide6.Qt3DCore --exclude-module PySide6.QtCharts --exclude-module PySide6.QtDataVisualization viewer.py
       - name: Build installer
         run: |
           (Get-Content viewer.iss) -replace '^AppVersion=.*', 'AppVersion=1.0.${{ github.run_number }}' | Set-Content viewer.iss

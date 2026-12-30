@@ -10,9 +10,21 @@ from ctypes import wintypes
 HERE = Path(__file__).resolve().parent
 os.environ["PATH"] = f"{HERE}{os.pathsep}{os.environ['PATH']}"
 
-from PySide6.QtCore import *
-from PySide6.QtGui import *
-from PySide6.QtWidgets import *
+from PySide6.QtCore import (
+    QDateTime, QEasingCurve, QEvent, QMimeData, QPoint, QPointF, QProcess,
+    QPropertyAnimation, QRect, QRectF, QSize, QTimer, QUrl, Qt, Signal,
+)
+from PySide6.QtGui import (
+    QAction, QColor, QCursor, QFont, QFontMetricsF, QIcon, QImage,
+    QImageIOHandler, QImageReader, QKeySequence, QMovie, QPainter,
+    QPainterPath, QPen, QPixmap, QShortcut,
+)
+from PySide6.QtWidgets import (
+    QApplication, QFileDialog, QFrame, QGraphicsOpacityEffect,
+    QGraphicsPixmapItem, QGraphicsScene, QGraphicsView, QHBoxLayout,
+    QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox, QPushButton,
+    QSlider, QVBoxLayout, QWidget,
+)
 
 def pil():
     from PIL import Image, ImageOps
@@ -357,7 +369,7 @@ class Video(QGraphicsView):
         super().resizeEvent(e)
         if hasattr(self, "m"):
             self.apply()
-        if hasattr(self.win, "place_pill") and self.win.pill.isVisible():
+        if hasattr(self.win, "place_pill") and self.win.pill is not None and self.win.pill.isVisible():
             self.win.place_pill()
 
     def mousePressEvent(self, e):
@@ -664,7 +676,13 @@ class Window(QMainWindow):
         self.files, self.i, self.a, self.b = [], 0, None, None
         self._scan_gen = 0
         self.menu = None
-        self.settings = QSettings("JoshViewer", "Viewer")
+        self._deferred_ready = False
+        self.pill = None
+        self.bar = None
+        self.anims = []
+        self.idle = None
+        self.tick = None
+        self.watch = None
         self._wall_ready.connect(self._on_wallpaper_ready)
         self._dir_ready.connect(self._on_dir_ready)
         self.video = Video(self)
@@ -698,6 +716,31 @@ class Window(QMainWindow):
           QMenu::item{padding:8px 24px 8px 10px;margin:1px 2px;border-radius:4px;background:transparent}
           QMenu::icon{padding-left:10px} QMenu::item:selected{background:rgba(255,255,255,28)}
           QMenu::item:disabled{color:rgba(255,255,255,110)}""")
+        self.top = TitleBar(self.video, objectName="top")
+        head = QHBoxLayout(self.top); head.setContentsMargins(12, 0, 0, 0); head.setSpacing(0)
+        self.title = Title("Photos")
+        self.title.setFixedHeight(32)
+        self.title.setAttribute(Qt.WA_TransparentForMouseEvents)
+        head.addWidget(self.title, 1, Qt.AlignTop)
+        self.max_button = CaptionButton(MAX, self.maximize, "#4cc2ff")
+        close = CaptionButton(CLOSE, self.close, "#ff4d57")
+        for w, name in ((CaptionButton(MIN, self.showMinimized, "#4cc2ff"), "win"), (self.max_button, "win"), (close, "close")):
+            w.setObjectName(name); w.setFixedSize(46, 32)
+            head.addWidget(w, 0, Qt.AlignTop)
+        self.shown, self.last_cursor = False, QCursor.pos()
+        self.inside = False
+        self.video.viewport().setMouseTracking(True)
+        self.edge_cursor = False
+        self.open_button = QPushButton("Open image", self.video, clicked=self.pick, objectName="open")
+        if path:
+            self.open(Path(path).resolve(), launched=True)
+        QTimer.singleShot(0, self._init_deferred)
+
+    def _init_deferred(self):
+        """Create non-critical UI chrome, timers, and shortcuts after first frame."""
+        if self._deferred_ready:
+            return
+        self._deferred_ready = True
         self.bar = QFrame(self.video, objectName="bar")
         col = QVBoxLayout(self.bar)
         self.seek = TrimSlider(self)
@@ -713,19 +756,6 @@ class Window(QMainWindow):
                              button("Set end", self.mark_b, False), button(CUT, self.trim)]
         for w in (*self.trim_buttons, button(FULL, self.fullscreen)):
             row.addWidget(w)
-        self.top = TitleBar(self.video, objectName="top")
-        head = QHBoxLayout(self.top); head.setContentsMargins(12, 0, 0, 0); head.setSpacing(0)
-        self.title = Title("Photos")
-        self.title.setFixedHeight(32)
-        self.title.setAttribute(Qt.WA_TransparentForMouseEvents)
-        head.addWidget(self.title, 1, Qt.AlignTop)
-        self.max_button = CaptionButton(MAX, self.maximize, "#4cc2ff")
-        close = CaptionButton(CLOSE, self.close, "#ff4d57")
-        for w, name in ((CaptionButton(MIN, self.showMinimized, "#4cc2ff"), "win"), (self.max_button, "win"), (close, "close")):
-            w.setObjectName(name); w.setFixedSize(46, 32)
-            head.addWidget(w, 0, Qt.AlignTop)
-        self.shown, self.last_cursor = False, QCursor.pos()
-        self.anims = []
         for w in (self.top, self.bar):
             anim = QPropertyAnimation(w, b"pos", self)
             anim.setDuration(120); anim.setEasingCurve(QEasingCurve.OutCubic)
@@ -738,12 +768,8 @@ class Window(QMainWindow):
         self.fade.finished.connect(lambda: self.fade.endValue() == 0 and self.pill.hide())
         self.pill.hide()
         self.pill_timer = QTimer(self, singleShot=True, interval=1200, timeout=lambda: self.fade_to(0))
-        self.inside = False
         self.watch = QTimer(self, interval=30, timeout=self.watch_cursor); self.watch.start()
-        self.video.viewport().setMouseTracking(True)
-        self.edge_cursor = False
         QApplication.instance().installEventFilter(self)
-        self.open_button = QPushButton("Open image", self.video, clicked=self.pick, objectName="open")
         for key, fn in (("Left", lambda: self.step(-1)), ("Right", lambda: self.step(1)),
                         ("Space", self.toggle), ("F", self.fullscreen), ("F11", self.fullscreen), ("Esc", self.showNormal),
                         ("[", self.mark_a), ("]", self.mark_b),
@@ -759,8 +785,7 @@ class Window(QMainWindow):
             QShortcut(QKeySequence(key), self, activated=fn)
         self.idle = QTimer(self, singleShot=True, interval=2000, timeout=self.hide_bars)
         self.tick = QTimer(self, interval=200, timeout=self.refresh); self.tick.start()
-        if path:
-            self.open(Path(path).resolve(), launched=True)
+        self.place()
 
     def request_wallpaper(self, size):
         _load_wallpaper_async(size, lambda key, img: self._wall_ready.emit(key, img))
@@ -1001,10 +1026,12 @@ class Window(QMainWindow):
     def wake(self):
         if QCursor.pos() != self.last_cursor:
             self.last_cursor = QCursor.pos()
-            self.slide(True); self.idle.start()
+            self.slide(True)
+            if self.idle is not None:
+                self.idle.start()
 
     def slide(self, show):
-        if show == self.shown:
+        if show == self.shown or not self._deferred_ready:
             return
         self.shown = show
         h = self.video.height()
@@ -1017,6 +1044,7 @@ class Window(QMainWindow):
                        self.video.height() - (130 if self.video_mode else 64))
 
     def toast(self, glyph, text):
+        self._init_deferred()
         self.pill.setText(f"<span style=\"font-family:'Segoe Fluent Icons'\">{glyph}</span>&nbsp;&nbsp;{text}")
         self.pill.adjustSize()
         self.place_pill()
@@ -1034,10 +1062,11 @@ class Window(QMainWindow):
     def place(self):
         w, h = self.video.width(), self.video.height()
         self.open_button.move((w - self.open_button.sizeHint().width()) // 2, h // 2)
-        self.bar.setVisible(self.video_mode)
         self.top.setGeometry(0, 0 if self.shown else -52, w, 52)
-        self.bar.setGeometry(0, h - 90 if self.shown else h, w, 90)
-        if self.pill.isVisible():
+        if self.bar is not None:
+            self.bar.setVisible(self.video_mode)
+            self.bar.setGeometry(0, h - 90 if self.shown else h, w, 90)
+        if self.pill is not None and self.pill.isVisible():
             self.place_pill()
 
     def resizeEvent(self, e):
