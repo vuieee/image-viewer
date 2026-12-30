@@ -18,6 +18,11 @@ jobs:
           python-version: "3.13"
       - run: pip install pyinstaller PySide6 pillow pillow-heif rawpy send2trash winrt-runtime winrt-Windows.Foundation winrt-Windows.Storage winrt-Windows.System.UserProfile
       - run: choco install innosetup -y --no-progress
+      - name: Stamp version
+        run: |
+          $n = "${{ github.run_number }}"
+          (Get-Content version.txt) -replace 'vers=\(1, 0, \d+, 0\)', "vers=(1, 0, $n, 0)" -replace "'1\.0\.\d+'", "'1.0.$n'" | Set-Content version.txt
+
       - run: pyinstaller --noconfirm --noconsole --onedir --name Viewer --icon viewer.ico --version-file version.txt --add-data "viewer.ico;." --collect-all winrt viewer.py
       - name: Build installer
         run: |
