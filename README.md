@@ -20,7 +20,7 @@ After installing, choose Viewer for your image types in **Settings > Apps > Defa
 
 If you find Image Viewer helpful, please consider giving it a ⭐️ to show your support!
 
-## 🛠 Contributing
+## Contributing
 
 Contributions are welcome. Open an issue to report a bug or suggest a change, or send a pull request.
 
