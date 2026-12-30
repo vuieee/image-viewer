@@ -1,0 +1,29 @@
+name: Release
+on:
+  push:
+    branches: [main]
+    paths: [viewer.py, viewer.iss, viewer.ico, version.txt, .github/workflows/release.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install pyinstaller PySide6 pillow pillow-heif rawpy send2trash winrt-runtime winrt-Windows.Foundation winrt-Windows.Storage winrt-Windows.System.UserProfile
+      - run: choco install innosetup -y --no-progress
+      - run: pyinstaller --noconfirm --noconsole --onedir --name Viewer --icon viewer.ico --version-file version.txt --add-data "viewer.ico;." --collect-all winrt viewer.py
+      - name: Build installer
+        run: |
+          (Get-Content viewer.iss) -replace '^AppVersion=.*', 'AppVersion=1.0.${{ github.run_number }}' | Set-Content viewer.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" viewer.iss
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v1.0.${{ github.run_number }}" release/ViewerSetup.exe --title "Viewer 1.0.${{ github.run_number }}" --generate-notes
