@@ -357,6 +357,8 @@ class Video(QGraphicsView):
         super().resizeEvent(e)
         if hasattr(self, "m"):
             self.apply()
+        if hasattr(self.win, "place_pill") and self.win.pill.isVisible():
+            self.win.place_pill()
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -577,7 +579,7 @@ def paint_mica(widget, p, lift=0):
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.drawPixmap(QRectF(widget.rect()), back, QRectF(at.x() * kx, at.y() * ky,
                      widget.width() * kx, widget.height() * ky))
-        p.fillRect(widget.rect(), QColor(8 + lift, 10 + lift, 18 + lift, 210))
+        p.fillRect(widget.rect(), QColor(10 + lift, 12 + lift, 20 + lift, 165))
 
 _grain = []
 
@@ -585,12 +587,11 @@ def grain():
     if not _grain:
         img = QImage(os.urandom(64 * 64), 64, 64, 64, QImage.Format_Grayscale8).copy()
         out = QImage(64, 64, QImage.Format_ARGB32); out.fill(Qt.transparent)
-        p = QPainter(out); p.setOpacity(.035); p.drawImage(0, 0, img); p.end()
+        p = QPainter(out); p.setOpacity(.045); p.drawImage(0, 0, img); p.end()
         _grain.append(QPixmap.fromImage(out))
     return _grain[0]
 
 def blurred(pix):
-    size = pix.size()
     steps = []
     for _ in range(4):  # halve repeatedly, then grow back, for a smooth blur
         steps.append(pix.size())
@@ -605,7 +606,7 @@ def paint_acrylic(widget, p, back):
         paint_mica(widget, p, 14)
     else:
         p.drawPixmap(widget.rect(), back)
-        p.fillRect(widget.rect(), QColor(32, 32, 32, 160))
+        p.fillRect(widget.rect(), QColor(28, 28, 32, 120))
     p.drawTiledPixmap(widget.rect(), grain())
 
 class AcrylicMenu(QMenu):
@@ -627,7 +628,7 @@ class AcrylicMenu(QMenu):
         path = QPainterPath(); path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
         p.setClipPath(path)
         paint_acrylic(self, p, getattr(self, "back", QPixmap()))
-        p.setPen(QColor(255, 255, 255, 55)); p.drawPath(path); p.end()
+        p.setPen(QColor(255, 255, 255, 42)); p.drawPath(path); p.end()
         super().paintEvent(e)
 
 class Pill(QLabel):
@@ -647,7 +648,7 @@ class Pill(QLabel):
         path = QPainterPath(); path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
         p.setClipPath(path)
         paint_acrylic(self, p, getattr(self, "back", QPixmap()))
-        p.setPen(QColor(255, 255, 255, 50)); p.drawPath(path); p.end()
+        p.setPen(QColor(255, 255, 255, 42)); p.drawPath(path); p.end()
         super().paintEvent(e)
 
 class Window(QMainWindow):
@@ -693,10 +694,10 @@ class Window(QMainWindow):
           QSlider::sub-page:horizontal{background:#4cc2ff}
           QSlider::handle:horizontal{width:12px;margin:-5px 0;border-radius:6px;background:white}
           QMenu{background:transparent;color:white;padding:4px;border:0}
-          QMenu::separator{height:1px;background:#444;margin:4px 8px}
-          QMenu::item{padding:8px 24px 8px 10px;margin:1px 2px;border-radius:4px}
-          QMenu::icon{padding-left:10px} QMenu::item:selected{background:#3d3d3d}
-          QMenu::item:disabled{color:#777}""")
+          QMenu::separator{height:1px;background:rgba(255,255,255,26);margin:4px 8px}
+          QMenu::item{padding:8px 24px 8px 10px;margin:1px 2px;border-radius:4px;background:transparent}
+          QMenu::icon{padding-left:10px} QMenu::item:selected{background:rgba(255,255,255,28)}
+          QMenu::item:disabled{color:rgba(255,255,255,110)}""")
         self.bar = QFrame(self.video, objectName="bar")
         col = QVBoxLayout(self.bar)
         self.seek = TrimSlider(self)
@@ -1011,11 +1012,14 @@ class Window(QMainWindow):
             anim.stop(); anim.setStartValue(anim.targetObject().pos())
             anim.setEndValue(QPoint(0, y)); anim.start()
 
+    def place_pill(self):
+        self.pill.move((self.video.width() - self.pill.width()) // 2,
+                       self.video.height() - (130 if self.video_mode else 64))
+
     def toast(self, glyph, text):
         self.pill.setText(f"<span style=\"font-family:'Segoe Fluent Icons'\">{glyph}</span>&nbsp;&nbsp;{text}")
         self.pill.adjustSize()
-        self.pill.move((self.video.width() - self.pill.width()) // 2,
-                       self.video.height() - (130 if self.video_mode else 64))
+        self.place_pill()
         if self.pill.isHidden():
             self.pill.graphicsEffect().setOpacity(0)
             self.pill.show()
@@ -1033,6 +1037,8 @@ class Window(QMainWindow):
         self.bar.setVisible(self.video_mode)
         self.top.setGeometry(0, 0 if self.shown else -52, w, 52)
         self.bar.setGeometry(0, h - 90 if self.shown else h, w, 90)
+        if self.pill.isVisible():
+            self.place_pill()
 
     def resizeEvent(self, e):
         super().resizeEvent(e); self.place()
