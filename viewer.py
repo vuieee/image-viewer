@@ -382,12 +382,9 @@ class Video(QGraphicsView):
     def mouseMoveEvent(self, e):
         self.win.wake()
         if self.drag:
-            d = e.position() - self.drag
-            if self.tz == 0 and not (self.win.isMaximized() or self.win.isFullScreen()):
-                if d.manhattanLength() > 6:  # dragging an unzoomed photo moves the window
-                    self.drag = None
-                    self.win.windowHandle().startSystemMove()
+            if self.tz == 0:
                 return
+            d = e.position() - self.drag
             self.drag = e.position()
             self.anchor = None
             self.c -= d / self.scale_now()
@@ -513,12 +510,10 @@ def _compute_wallpaper_img(path, size):
     src = reader.size()
     if not src.isValid():
         return QImage()
-    # Target tiny blurred thumbnail directly
-    tw, th = max(1, size.width() // 48), max(1, size.height() // 48)
-    # For JPEG/scalable formats, ask decoder for reduced size (DCT subsampling)
-    if src.width() > tw * 8 and src.height() > th * 8:
+    # Keep enough resolution (~1/12 screen) so upscaling looks silky smooth, not blocky
+    tw, th = max(1, size.width() // 12), max(1, size.height() // 12)
+    if src.width() > tw * 4 and src.height() > th * 4:
         scaled = src.scaled(size.width(), size.height(), Qt.KeepAspectRatioByExpanding)
-        # Keep modest decode size so crop+blur is fast even on non-JPEG
         if path.lower().endswith((".jpg", ".jpeg", ".jfif")):
             reader.setScaledSize(scaled)
     img = reader.read()
@@ -527,7 +522,12 @@ def _compute_wallpaper_img(path, size):
     img = img.scaled(size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
     img = img.copy((img.width() - size.width()) // 2, (img.height() - size.height()) // 2,
                    size.width(), size.height())
-    return img.scaled(tw, th, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    # Soft multi-pass blur via halve/grow steps for smooth Mica gradients
+    small = img.scaled(tw, th, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    for _ in range(2):
+        half = small.scaled(max(1, tw // 3), max(1, th // 3), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        small = half.scaled(tw, th, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    return small
 
 def _load_wallpaper_async(size, on_ready):
     global _wall_loading
@@ -599,26 +599,29 @@ def grain():
     if not _grain:
         img = QImage(os.urandom(64 * 64), 64, 64, 64, QImage.Format_Grayscale8).copy()
         out = QImage(64, 64, QImage.Format_ARGB32); out.fill(Qt.transparent)
-        p = QPainter(out); p.setOpacity(.045); p.drawImage(0, 0, img); p.end()
+        p = QPainter(out); p.setOpacity(.025); p.drawImage(0, 0, img); p.end()
         _grain.append(QPixmap.fromImage(out))
     return _grain[0]
 
 def blurred(pix):
-    steps = []
-    for _ in range(4):  # halve repeatedly, then grow back, for a smooth blur
-        steps.append(pix.size())
-        pix = pix.scaled(max(1, pix.width() // 2), max(1, pix.height() // 2),
-                         Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-    for step in reversed(steps):
-        pix = pix.scaled(step, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-    return pix
+    """Smooth frosted-glass blur without blocky nearest-neighbor/over-downscale artifacts."""
+    if pix.isNull():
+        return pix
+    # Convert to ARGB32 QImage and run dual halve-and-grow tent passes with SmoothTransformation
+    w, h = pix.width(), pix.height()
+    img = pix.toImage()
+    for factor in (2, 4, 3):
+        sw, sh = max(1, w // factor), max(1, h // factor)
+        img = img.scaled(sw, sh, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        img = img.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    return QPixmap.fromImage(img)
 
 def paint_acrylic(widget, p, back):
     if back.isNull():
         paint_mica(widget, p, 14)
     else:
         p.drawPixmap(widget.rect(), back)
-        p.fillRect(widget.rect(), QColor(28, 28, 32, 120))
+        p.fillRect(widget.rect(), QColor(24, 24, 28, 130))
     p.drawTiledPixmap(widget.rect(), grain())
 
 class AcrylicMenu(QMenu):
@@ -732,6 +735,7 @@ class Window(QMainWindow):
         self.video.viewport().setMouseTracking(True)
         self.edge_cursor = False
         self.open_button = QPushButton("Open image", self.video, clicked=self.pick, objectName="open")
+        self.open_button.setVisible(not path)
         if path:
             self.open(Path(path).resolve(), launched=True)
         QTimer.singleShot(0, self._init_deferred)
@@ -964,7 +968,9 @@ class Window(QMainWindow):
     def reload(self):
         if not self.path:
             self.video.m.command("stop"); self.video.m.still.setPixmap(QPixmap())
+            self.open_button.setVisible(True)
             return
+        self.open_button.setVisible(False)
         self.a = self.b = None
         self.video.reset()
         try:

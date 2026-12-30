@@ -16,14 +16,15 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: pip install pyinstaller PySide6 pillow pillow-heif rawpy send2trash winrt-runtime winrt-Windows.Foundation winrt-Windows.Storage winrt-Windows.System.UserProfile
+      - run: pip install nuitka ordered-set zstandard PySide6 pillow pillow-heif rawpy send2trash winrt-runtime winrt-Windows.Foundation winrt-Windows.Storage winrt-Windows.System.UserProfile
       - run: choco install innosetup -y --no-progress
       - name: Stamp version
         run: |
           $n = "${{ github.run_number }}"
           (Get-Content version.txt) -replace 'vers=\(1, 0, \d+, 0\)', "vers=(1, 0, $n, 0)" -replace "'1\.0\.\d+'", "'1.0.$n'" | Set-Content version.txt
 
-      - run: pyinstaller --noconfirm --noconsole --onedir --name Viewer --icon viewer.ico --version-file version.txt --add-data "viewer.ico;." --hidden-import winrt.windows.storage --hidden-import winrt.windows.system.userprofile --exclude-module tkinter --exclude-module unittest --exclude-module pydoc --exclude-module doctest --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick --exclude-module PySide6.QtSql --exclude-module PySide6.QtTest --exclude-module PySide6.QtXml --exclude-module PySide6.QtOpenGL --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineWidgets --exclude-module PySide6.Qt3DCore --exclude-module PySide6.QtCharts --exclude-module PySide6.QtDataVisualization viewer.py
+      - run: |
+          python -m nuitka --standalone --assume-yes-for-downloads --enable-plugin=pyside6 --windows-console-mode=disable --output-filename=Viewer.exe --windows-icon-from-ico=viewer.ico --include-data-file=viewer.ico=viewer.ico --product-name=Viewer --file-version="1.0.${{ github.run_number }}.0" --product-version="1.0.${{ github.run_number }}.0" --include-module=winrt.windows.storage --include-module=winrt.windows.system.userprofile --nofollow-import-to=tkinter,unittest,pydoc,doctest viewer.py
       - name: Build installer
         run: |
           (Get-Content viewer.iss) -replace '^AppVersion=.*', 'AppVersion=1.0.${{ github.run_number }}' | Set-Content viewer.iss
