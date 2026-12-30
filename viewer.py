@@ -5,26 +5,7 @@ Put ffmpeg.exe on PATH (only needed for trimming).
 import asyncio, ctypes, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 from ctypes import wintypes
-from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
-PIPE = "JoshuaViewer-" + os.environ.get("USERNAME", "")
-
-def hand_over():
-    sock = QLocalSocket()
-    sock.connectToServer(PIPE)
-    if not sock.waitForConnected(150):
-        return False
-    args = sys.argv[1:]
-    if args != ["--background"]:
-        if sys.platform == "win32":
-            ctypes.windll.user32.AllowSetForegroundWindow(-1)
-        sock.write((str(Path(args[0]).resolve()) if args else " ").encode())
-        sock.waitForBytesWritten(1000)
-    sock.disconnectFromServer()
-    return True
-
-if __name__ == "__main__" and hand_over():
-    sys.exit()
 
 HERE = Path(__file__).resolve().parent
 os.environ["PATH"] = f"{HERE}{os.pathsep}{os.environ['PATH']}"
@@ -76,7 +57,8 @@ class Player:
         self.still.setTransformationMode(Qt.SmoothTransformation)
         self.clip = None
         view.scene().addItem(self.still)
-        self.qp, self.source = None, None
+        self.qp, self.source, self.full_file = None, None, None
+        self.real = QSize()
 
     def make_player(self):
         if self.qp:
@@ -124,6 +106,15 @@ class Player:
         else:
             reader = QImageReader(file); reader.setAutoTransform(True)
             reader.setAllocationLimit(1024)
+            size = reader.size()
+            screen = self.view.screen()
+            cap = max(screen.size().width(), screen.size().height()) * screen.devicePixelRatio()
+            self.real = size
+            if reader.transformation() & QImageIOHandler.TransformationRotate90:
+                self.real = size.transposed()
+            if size.isValid() and max(size.width(), size.height()) > cap:
+                reader.setScaledSize(size.scaled(int(cap), int(cap), Qt.KeepAspectRatio))
+                self.full_file = file
             pix = QPixmap.fromImage(reader.read())
             if pix.isNull():
                 raise ValueError("This image could not be read.")
@@ -131,11 +122,24 @@ class Player:
         self.still.setPixmap(pix)
         self.show(self.still, pix.width(), pix.height())
 
+    def load_full(self):
+        """Fetch every pixel once the user zooms in. Returns how much bigger it got."""
+        reader = QImageReader(self.full_file); reader.setAutoTransform(True)
+        reader.setAllocationLimit(1024)
+        self.full_file = None
+        pix = QPixmap.fromImage(reader.read())
+        if pix.isNull():
+            return 1
+        ratio = pix.width() / self.width
+        self.source, self.width, self.height = pix, pix.width(), pix.height()
+        self.still.setScale(1); self.still.setPixmap(pix)
+        return ratio
+
     def command(self, name, *args):
         if name == "stop":
             if self.movie:
                 self.movie.stop(); self.movie = None
-            self.source = None
+            self.source = self.full_file = None
             self.still.setScale(1)
             if self.qp:
                 self.qp.stop(); self.qp.setSource(QUrl())
@@ -245,6 +249,9 @@ class Video(QGraphicsView):
         self.apply()
 
     def wheelEvent(self, e):
+        if e.angleDelta().y() > 0 and self.m.full_file:
+            self.c *= self.m.load_full()
+            self.apply()
         pos = e.position()
         offset = pos - QPointF(self.viewport().width() / 2, self.viewport().height() / 2)
         self.anchor = (self.mapToScene(pos.toPoint()), offset)
@@ -296,6 +303,12 @@ def button(glyph, fn, icon=True):
     return b
 
 class TitleBar(QFrame):
+    def paintEvent(self, e):
+        fade = QLinearGradient(0, 0, 0, self.height())
+        for at, alpha in ((0, 190), (.55, 120), (1, 0)):
+            fade.setColorAt(at, QColor(0, 0, 0, alpha))
+        QPainter(self).fillRect(self.rect(), fade)
+
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
             self.window().windowHandle().startSystemMove()
@@ -460,8 +473,8 @@ class Window(QMainWindow):
           QDialog QPushButton,QDialog QSpinBox{background:#2c2c2c;color:white;border:1px solid #454545;border-radius:4px;padding:6px 18px;font-size:13px}
           QDialog QPushButton:hover{background:#383838} QDialog QPushButton:default{border-color:#4cc2ff}
           QPushButton#win,QPushButton#close{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-size:10px;color:white;border:0;padding:0;background:transparent}
-          QPushButton#win:hover{background:rgba(255,255,255,24);color:white}
-          QPushButton#close:hover{background:#c42b1c;color:white}
+          QPushButton#win:hover{color:#4cc2ff;background:transparent}
+          QPushButton#close:hover{color:#ff4d57;background:transparent}
           #top QLabel{font-size:12px}
           #bar{background:rgba(0,0,0,170)} #bar QLabel,#top QLabel{color:white}
           #top{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(0,0,0,170),stop:1 rgba(0,0,0,0))}
@@ -494,13 +507,14 @@ class Window(QMainWindow):
         self.top = TitleBar(self.video, objectName="top")
         head = QHBoxLayout(self.top); head.setContentsMargins(12, 0, 0, 0); head.setSpacing(0)
         self.title = QLabel("Photos")
+        self.title.setFixedHeight(32)
         self.title.setAttribute(Qt.WA_TransparentForMouseEvents)
-        head.addWidget(self.title, 1)
+        head.addWidget(self.title, 1, Qt.AlignTop)
         self.max_button = button(MAX, self.maximize)
         close = button(CLOSE, self.close)
         for w, name in ((button(MIN, self.showMinimized), "win"), (self.max_button, "win"), (close, "close")):
             w.setObjectName(name); w.setFixedSize(46, 32)
-            head.addWidget(w)
+            head.addWidget(w, 0, Qt.AlignTop)
         self.shown, self.last_cursor = False, QCursor.pos()
         self.anims = []
         for w in (self.top, self.bar):
@@ -733,7 +747,7 @@ class Window(QMainWindow):
             return
         self.shown = show
         h = self.video.height()
-        for anim, y in zip(self.anims, (0 if show else -32, h - 90 if show else h)):
+        for anim, y in zip(self.anims, (0 if show else -52, h - 90 if show else h)):
             anim.stop(); anim.setStartValue(anim.targetObject().pos())
             anim.setEndValue(QPoint(0, y)); anim.start()
 
@@ -756,7 +770,7 @@ class Window(QMainWindow):
         w, h = self.video.width(), self.video.height()
         self.open_button.move((w - self.open_button.sizeHint().width()) // 2, h // 2)
         self.bar.setVisible(self.video_mode)
-        self.top.setGeometry(0, 0 if self.shown else -32, w, 32)
+        self.top.setGeometry(0, 0 if self.shown else -52, w, 52)
         self.bar.setGeometry(0, h - 90 if self.shown else h, w, 90)
 
     def resizeEvent(self, e):
@@ -897,10 +911,16 @@ class Window(QMainWindow):
             await LockScreen.set_image_file_async(f)
         asyncio.run(go())
 
+    def real_size(self):
+        m = self.video.m
+        if self.path.suffix.lower() not in VIDEO and m.movie is None and m.real.isValid():
+            return f"{m.real.width()} × {m.real.height()}"
+        return f"{m.width} × {m.height}"
+
     def file_info(self):
         s = self.path.stat()
         QMessageBox.information(self, "File info",
-            f"{self.path}\n{self.video.m.width} × {self.video.m.height}\n{s.st_size / 1048576:.2f} MB\n"
+            f"{self.path}\n{self.real_size()}\n{s.st_size / 1048576:.2f} MB\n"
             f"Modified {QDateTime.fromSecsSinceEpoch(int(s.st_mtime)).toString('yyyy-MM-dd HH:mm')}")
 
     def resize_image(self):
@@ -927,20 +947,9 @@ class Window(QMainWindow):
         self.reload()
 
     def closeEvent(self, e):
-        e.ignore()
         self.video.m.command("stop")
-        self.video.m.still.setPixmap(QPixmap())
-        self.files, self.video_mode = [], False
-        self.title.setText("Photos")
-        self.hide()
-        self.expire.start()
-
-    def present(self, path=None):
-        self.expire.stop()
-        if path:
-            self.open(Path(path), launched=True)
-        self.showNormal() if self.isMinimized() else self.show()
-        self.raise_(); self.activateWindow()
+        shutil.rmtree(TMP, ignore_errors=True)
+        e.accept()
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
@@ -949,25 +958,6 @@ if __name__ == "__main__":
     if sys.platform == "win32":
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("vuieee.Viewer")
     app.setWindowIcon(QIcon(str(Path(getattr(sys, "_MEIPASS", HERE)) / "viewer.ico")))
-    app.setQuitOnLastWindowClosed(False)
-    app.aboutToQuit.connect(lambda: shutil.rmtree(TMP, ignore_errors=True))
-    background = sys.argv[1:] == ["--background"]
-    w = Window(None if background or len(sys.argv) < 2 else sys.argv[1])
-    # leave memory after 30 idle minutes, unless set to start with Windows
-    w.expire = QTimer(w, singleShot=True, interval=1800000, timeout=app.quit)
-    if background:
-        w.expire.setInterval(2**31 - 1)
-    else:
-        w.show()
-    server = QLocalServer()
-    QLocalServer.removeServer(PIPE)
-    server.listen(PIPE)
-    def incoming():
-        conn = server.nextPendingConnection()
-        def read():
-            w.present(bytes(conn.readAll()).decode().strip() or None)
-        conn.readyRead.connect(read)
-        if conn.bytesAvailable():
-            read()
-    server.newConnection.connect(incoming)
+    w = Window(sys.argv[1] if len(sys.argv) > 1 else None)
+    w.show()
     sys.exit(app.exec())
