@@ -601,8 +601,64 @@ class AcrylicMenu(QMenu):
         p.end()
         super().paintEvent(e)
 
+class HomeLinkButton(QPushButton):
+    """Frameless icon + label link button with underline on hover/focus."""
+    def __init__(self, glyph, label, fn, parent=None):
+        super().__init__(parent)
+        self._glyph = glyph
+        self._label = label
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setFlat(True)
+        self.clicked.connect(fn)
+        self.setFixedSize(self.sizeHint())
+
+    def sizeHint(self):
+        gf = QFont("Segoe Fluent Icons"); gf.setPixelSize(16)
+        tf = QFont("Segoe UI Variable Text"); tf.setPixelSize(15); tf.setWeight(QFont.DemiBold)
+        gm = QFontMetricsF(gf)
+        tm = QFontMetricsF(tf)
+        w = int(gm.horizontalAdvance(self._glyph) + 10 + tm.horizontalAdvance(self._label) + 16)
+        h = int(max(gm.height(), tm.height()) + 14)
+        return QSize(w, h)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        gf = QFont("Segoe Fluent Icons"); gf.setPixelSize(16)
+        tf = QFont("Segoe UI Variable Text"); tf.setPixelSize(15); tf.setWeight(QFont.DemiBold)
+        gm = QFontMetricsF(gf)
+        tm = QFontMetricsF(tf)
+        gap = 10
+        gw = gm.horizontalAdvance(self._glyph)
+        tw = tm.horizontalAdvance(self._label)
+        x = (self.width() - (gw + gap + tw)) / 2
+        gy = (self.height() + gm.ascent() - gm.descent()) / 2 - 1
+        ty = (self.height() + tm.ascent() - tm.descent()) / 2 - 1
+        dark = load_prefs()["theme"] == "dark"
+        fg = QColor("white") if dark else QColor("#1b1b1b")
+        if self.underMouse() or self.hasFocus():
+            fg = QColor("#4cc2ff") if dark else QColor("#0067c0")
+
+        if dark:
+            gpath = QPainterPath(); gpath.addText(x, gy, gf, self._glyph)
+            tpath = QPainterPath(); tpath.addText(x + gw + gap, ty, tf, self._label)
+            pen = QPen(QColor(0, 0, 0, 175), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            p.strokePath(gpath, pen); p.fillPath(gpath, fg)
+            p.strokePath(tpath, pen); p.fillPath(tpath, fg)
+        else:
+            p.setPen(fg)
+            p.setFont(gf); p.drawText(QPointF(x, gy), self._glyph)
+            p.setFont(tf); p.drawText(QPointF(x + gw + gap, ty), self._label)
+
+        if self.underMouse() or self.hasFocus():
+            uy = int(ty + 4)
+            p.setPen(QPen(fg, 1.6))
+            p.drawLine(int(x), uy, int(x + gw + gap + tw), uy)
+        p.end()
+
 class Pill(QLabel):
-    """Floating outlined text toast (no background container) so it reads on any image."""
+    """Floating outlined icon + text toast (no background container)."""
     def __init__(self, view):
         super().__init__(view, objectName="toast")
         self.view = view
@@ -612,13 +668,13 @@ class Pill(QLabel):
     def set_toast(self, glyph, text):
         self._glyph = glyph
         self._label = text
-        gf = QFont("Segoe Fluent Icons"); gf.setPixelSize(14)
+        gf = QFont("Segoe Fluent Icons"); gf.setPixelSize(15)
         tf = QFont("Segoe UI Variable Text"); tf.setPixelSize(14); tf.setWeight(QFont.DemiBold)
         gm = QFontMetricsF(gf)
         tm = QFontMetricsF(tf)
         gap = 8
-        self.setFixedSize(int(gm.horizontalAdvance(glyph) + gap + tm.horizontalAdvance(text) + 16),
-                          int(max(gm.height(), tm.height()) + 12))
+        self.setFixedSize(int(gm.horizontalAdvance(glyph) + gap + tm.horizontalAdvance(text) + 24),
+                          int(max(gm.height(), tm.height()) + 16))
         self.update()
 
     def paintEvent(self, e):
@@ -626,7 +682,7 @@ class Pill(QLabel):
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        gf = QFont("Segoe Fluent Icons"); gf.setPixelSize(14)
+        gf = QFont("Segoe Fluent Icons"); gf.setPixelSize(15)
         tf = QFont("Segoe UI Variable Text"); tf.setPixelSize(14); tf.setWeight(QFont.DemiBold)
         gm = QFontMetricsF(gf)
         tm = QFontMetricsF(tf)
@@ -636,11 +692,13 @@ class Pill(QLabel):
         start_x = (self.width() - (gw + gap + tw)) / 2
         g_y = (self.height() + gm.ascent() - gm.descent()) / 2
         t_y = (self.height() + tm.ascent() - tm.descent()) / 2
-        path = QPainterPath()
-        path.addText(start_x, g_y, gf, self._glyph)
-        path.addText(start_x + gw + gap, t_y, tf, self._label)
-        p.strokePath(path, QPen(QColor(0, 0, 0, 220), 2.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.fillPath(path, QColor("white"))
+        # Draw icon outline and text outline separately for crisp raised/depressed contrast on both
+        gpath = QPainterPath(); gpath.addText(start_x, g_y, gf, self._glyph)
+        tpath = QPainterPath(); tpath.addText(start_x + gw + gap, t_y, tf, self._label)
+        p.strokePath(gpath, QPen(QColor(0, 0, 0, 230), 3.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.fillPath(gpath, QColor("white"))
+        p.strokePath(tpath, QPen(QColor(0, 0, 0, 220), 2.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.fillPath(tpath, QColor("white"))
         p.end()
 
 class ToggleSwitch(QWidget):
@@ -868,6 +926,296 @@ class SettingsPage(QWidget):
         )
         self.update()
 
+class CropPreview(QWidget):
+    """Live preview canvas with crisp white L-shaped corner crop brackets."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._pix = None
+        self.setMinimumHeight(240)
+
+    def set_pixmap(self, pix):
+        self._pix = pix
+        self.update()
+
+    def paintEvent(self, e):
+        if self._pix is None or self._pix.isNull():
+            return
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        pad = 24
+        avail = self.rect().adjusted(pad, pad, -pad, -pad)
+        scaled = self._pix.size().scaled(avail.size(), Qt.KeepAspectRatio)
+        x = avail.x() + (avail.width() - scaled.width()) // 2
+        y = avail.y() + (avail.height() - scaled.height()) // 2
+        r = QRectF(x, y, scaled.width(), scaled.height())
+        p.drawPixmap(r, self._pix, QRectF(self._pix.rect()))
+        # Subtle white corner brackets (like MS Photos crop view)
+        blen = min(22.0, r.width() * 0.15, r.height() * 0.15)
+        p.setPen(QPen(QColor("white"), 2.6, Qt.SolidLine, Qt.SquareCap))
+        # Top-left
+        p.drawLine(QPointF(r.left(), r.top()), QPointF(r.left() + blen, r.top()))
+        p.drawLine(QPointF(r.left(), r.top()), QPointF(r.left(), r.top() + blen))
+        # Top-right
+        p.drawLine(QPointF(r.right(), r.top()), QPointF(r.right() - blen, r.top()))
+        p.drawLine(QPointF(r.right(), r.top()), QPointF(r.right(), r.top() + blen))
+        # Bottom-left
+        p.drawLine(QPointF(r.left(), r.bottom()), QPointF(r.left() + blen, r.bottom()))
+        p.drawLine(QPointF(r.left(), r.bottom()), QPointF(r.left(), r.bottom() - blen))
+        # Bottom-right
+        p.drawLine(QPointF(r.right(), r.bottom()), QPointF(r.right() - blen, r.bottom()))
+        p.drawLine(QPointF(r.right(), r.bottom()), QPointF(r.right(), r.bottom() - blen))
+        p.end()
+
+class EditPage(QWidget):
+    """In-window MS-Photos-inspired edit page (rotate, flip, aspect-ratio crop, resize)."""
+    closed = Signal()
+    saved = Signal(str)
+
+    PRESETS = {"Original": None, "1:1": 1.0, "4:3": 4 / 3, "3:2": 3 / 2, "16:9": 16 / 9, "9:16": 9 / 16}
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self._built = False
+        self._src = None
+        self._path = None
+        self._pil_mod = None
+        self._state = {"rot": 0, "fh": False, "fv": False, "preset": "Original"}
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        dark = load_prefs()["theme"] == "dark"
+        p.fillRect(self.rect(), QColor(24, 24, 26) if dark else QColor(243, 243, 243))
+        p.end()
+
+    def _ensure_built(self):
+        if self._built:
+            return
+        self._built = True
+        from PySide6.QtWidgets import QCheckBox, QComboBox, QListView, QSpinBox
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 36, 0, 0)
+        root.setSpacing(0)
+
+        # Top toolbar: Reset | Crop (active underline) | Save copy / Cancel
+        top = QFrame(self); top.setObjectName("edit_top")
+        tly = QHBoxLayout(top)
+        tly.setContentsMargins(20, 10, 20, 10)
+        tly.setSpacing(10)
+
+        self.reset_btn = QPushButton("Reset")
+        self.reset_btn.setObjectName("edit_ghost")
+        self.reset_btn.setCursor(Qt.PointingHandCursor)
+        self.reset_btn.clicked.connect(self._reset)
+        tly.addWidget(self.reset_btn)
+        tly.addStretch(1)
+
+        tab = QLabel("\uE7A8  Crop")
+        tab.setObjectName("edit_tab")
+        tly.addWidget(tab)
+        tly.addStretch(1)
+
+        self.save_btn = QPushButton("Save copy")
+        self.save_btn.setObjectName("edit_primary")
+        self.save_btn.setCursor(Qt.PointingHandCursor)
+        self.save_btn.clicked.connect(self._save)
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.setObjectName("edit_btn")
+        self.cancel_btn.setCursor(Qt.PointingHandCursor)
+        self.cancel_btn.clicked.connect(self.closed.emit)
+        tly.addWidget(self.save_btn)
+        tly.addWidget(self.cancel_btn)
+        root.addWidget(top)
+
+        # Live preview with crop corner brackets
+        self.preview = CropPreview(self)
+        root.addWidget(self.preview, 1)
+
+        # Bottom controls: ONLY rotate, aspect-ratio preset, flip, and resize
+        bot = QFrame(self); bot.setObjectName("edit_bot")
+        bly = QVBoxLayout(bot)
+        bly.setContentsMargins(24, 12, 24, 18)
+        bly.setSpacing(10)
+
+        row1 = QHBoxLayout(); row1.setSpacing(14)
+        self.rl_btn = QPushButton("\uE7AD"); self.rl_btn.setObjectName("edit_icon"); self.rl_btn.setToolTip("Rotate left")
+        self.rr_btn = QPushButton("\uE7A7"); self.rr_btn.setObjectName("edit_icon"); self.rr_btn.setToolTip("Rotate right")
+        self.preset_box = QComboBox()
+        self.preset_box.setView(QListView())
+        self.preset_box.addItems(list(self.PRESETS.keys()))
+        self.preset_box.setMaxVisibleItems(len(self.PRESETS))
+        self.preset_box.view().setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.preset_box.view().setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.preset_box.setFixedSize(116, 32)
+        self.fh_btn = QPushButton("\uE8AB"); self.fh_btn.setObjectName("edit_icon"); self.fh_btn.setToolTip("Flip horizontal")
+        self.fv_btn = QPushButton("\uE8AE"); self.fv_btn.setObjectName("edit_icon"); self.fv_btn.setToolTip("Flip vertical")
+
+        for b in (self.rl_btn, self.rr_btn, self.fh_btn, self.fv_btn):
+            b.setFixedSize(36, 36)
+            b.setCursor(Qt.PointingHandCursor)
+
+        row1.addStretch(1)
+        row1.addWidget(self.rl_btn)
+        row1.addWidget(self.rr_btn)
+        row1.addSpacing(12)
+        row1.addWidget(self.preset_box)
+        row1.addSpacing(12)
+        row1.addWidget(self.fh_btn)
+        row1.addWidget(self.fv_btn)
+        row1.addStretch(1)
+        bly.addLayout(row1)
+
+        row2 = QHBoxLayout(); row2.setSpacing(10)
+        row2.addStretch(1)
+        row2.addWidget(QLabel("Width"))
+        self.w_spin = QSpinBox(); self.w_spin.setRange(1, 30000); self.w_spin.setFixedWidth(92)
+        row2.addWidget(self.w_spin)
+        row2.addWidget(QLabel("Height"))
+        self.h_spin = QSpinBox(); self.h_spin.setRange(1, 30000); self.h_spin.setFixedWidth(92)
+        row2.addWidget(self.h_spin)
+        self.lock_box = QCheckBox("Lock ratio"); self.lock_box.setChecked(True)
+        row2.addWidget(self.lock_box)
+        row2.addStretch(1)
+        bly.addLayout(row2)
+
+        root.addWidget(bot)
+
+        self.rl_btn.clicked.connect(lambda: self._rotate(-90))
+        self.rr_btn.clicked.connect(lambda: self._rotate(90))
+        self.fh_btn.clicked.connect(lambda: self._flip("fh"))
+        self.fv_btn.clicked.connect(lambda: self._flip("fv"))
+        self.preset_box.currentTextChanged.connect(self._set_preset)
+        self.w_spin.valueChanged.connect(self._on_w)
+        self.h_spin.valueChanged.connect(self._on_h)
+
+    def open_file(self, path):
+        self._ensure_built()
+        Image, _ = pil()
+        self._pil_mod = Image
+        self._path = path
+        self._src = Image.open(decode(path)).convert("RGBA")
+        self._state = {"rot": 0, "fh": False, "fv": False, "preset": "Original"}
+        self.preset_box.blockSignals(True)
+        self.preset_box.setCurrentText("Original")
+        self.preset_box.blockSignals(False)
+        self.restyle()
+        self._refresh()
+
+    def _apply_ops(self):
+        Image = self._pil_mod
+        im = self._src
+        if self._state["rot"]:
+            im = im.rotate(-self._state["rot"], expand=True)
+        if self._state["fh"]:
+            im = im.transpose(Image.FLIP_LEFT_RIGHT)
+        if self._state["fv"]:
+            im = im.transpose(Image.FLIP_TOP_BOTTOM)
+        ratio = self.PRESETS.get(self._state["preset"])
+        if ratio:
+            iw, ih = im.size
+            if iw / ih > ratio:
+                nw = max(1, round(ih * ratio))
+                x = (iw - nw) // 2
+                im = im.crop((x, 0, x + nw, ih))
+            else:
+                nh = max(1, round(iw / ratio))
+                y = (ih - nh) // 2
+                im = im.crop((0, y, iw, y + nh))
+        return im
+
+    def _refresh(self):
+        im = self._apply_ops()
+        self.w_spin.blockSignals(True); self.h_spin.blockSignals(True)
+        self.w_spin.setValue(im.width); self.h_spin.setValue(im.height)
+        self.w_spin.blockSignals(False); self.h_spin.blockSignals(False)
+        thumb = im.copy()
+        thumb.thumbnail((1280, 900))
+        raw = thumb.tobytes("raw", "RGBA")
+        qi = QImage(raw, thumb.width, thumb.height, thumb.width * 4, QImage.Format_RGBA8888)
+        self.preview.set_pixmap(QPixmap.fromImage(qi.copy()))
+
+    def _reset(self):
+        self._state = {"rot": 0, "fh": False, "fv": False, "preset": "Original"}
+        self.preset_box.blockSignals(True)
+        self.preset_box.setCurrentText("Original")
+        self.preset_box.blockSignals(False)
+        self._refresh()
+
+    def _rotate(self, deg):
+        self._state["rot"] = (self._state["rot"] + deg) % 360
+        self._refresh()
+
+    def _flip(self, key):
+        self._state[key] = not self._state[key]
+        self._refresh()
+
+    def _set_preset(self, text):
+        self._state["preset"] = text
+        self._refresh()
+
+    def _on_w(self, val):
+        if self.lock_box.isChecked() and self._src is not None:
+            im = self._apply_ops()
+            self.h_spin.blockSignals(True)
+            self.h_spin.setValue(max(1, round(im.height * val / max(1, im.width))))
+            self.h_spin.blockSignals(False)
+
+    def _on_h(self, val):
+        if self.lock_box.isChecked() and self._src is not None:
+            im = self._apply_ops()
+            self.w_spin.blockSignals(True)
+            self.w_spin.setValue(max(1, round(im.width * val / max(1, im.height))))
+            self.w_spin.blockSignals(False)
+
+    def _save(self):
+        if self._src is None or self._path is None:
+            return
+        out = self._apply_ops()
+        tw, th = self.w_spin.value(), self.h_spin.value()
+        if (tw, th) != out.size:
+            out = out.resize((tw, th), self._pil_mod.Resampling.LANCZOS)
+        f, _ = QFileDialog.getSaveFileName(
+            self, "Save edited copy", str(self._path.with_name(self._path.stem + "_edited.png")))
+        if not f:
+            return
+        if Path(f).suffix.lower() in (".jpg", ".jpeg", ".bmp"):
+            out = out.convert("RGB")
+        out.save(f)
+        self.saved.emit(f)
+
+    def restyle(self):
+        if not self._built:
+            return
+        dark = load_prefs()["theme"] == "dark"
+        fg = "#ffffff" if dark else "#1b1b1b"
+        sub = "#b5b5b5" if dark else "#5f5f5f"
+        bg = "#2b2b2b" if dark else "#ffffff"
+        bd = "rgba(255,255,255,24)" if dark else "rgba(0,0,0,22)"
+        hv = "rgba(255,255,255,22)" if dark else "rgba(0,0,0,14)"
+        acc = "#4cc2ff" if dark else "#0067c0"
+        acc_fg = "#000000" if dark else "#ffffff"
+        self.setStyleSheet(f"""
+          QFrame#edit_top,QFrame#edit_bot{{background:transparent;border:0}}
+          QLabel{{color:{fg};font-size:12px;background:transparent}}
+          QLabel#edit_tab{{font-family:"Segoe Fluent Icons","Segoe UI Variable Text","Segoe UI";font-size:13px;font-weight:600;color:{fg};border-bottom:2px solid {acc};padding:4px 8px 6px 8px}}
+          QPushButton#edit_icon{{font-family:"Segoe Fluent Icons";font-size:16px;color:{fg};background:transparent;border:0;border-radius:6px}}
+          QPushButton#edit_icon:hover{{background:{hv}}}
+          QPushButton#edit_ghost{{color:{sub};background:transparent;border:0;padding:6px 12px;border-radius:6px;font-size:13px}}
+          QPushButton#edit_ghost:hover{{background:{hv};color:{fg}}}
+          QPushButton#edit_btn{{color:{fg};background:{bg};border:1px solid {bd};border-radius:6px;padding:6px 16px;font-size:13px}}
+          QPushButton#edit_btn:hover{{background:{hv}}}
+          QPushButton#edit_primary{{color:{acc_fg};background:{acc};border:0;border-radius:6px;padding:6px 16px;font-size:13px;font-weight:600}}
+          QComboBox,QSpinBox{{background:{bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:4px 8px;font-size:13px}}
+          QComboBox:hover,QSpinBox:hover{{border-color:{acc}}}
+          QComboBox::drop-down{{border:0;width:20px}}
+          QComboBox QAbstractItemView{{background:{bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:4px;outline:0}}
+          QComboBox QAbstractItemView::item{{padding:6px 10px;border-radius:4px}}
+          QComboBox QAbstractItemView::item:selected{{background:{hv};color:{fg}}}
+          QCheckBox{{color:{fg};font-size:12px;spacing:6px}}
+        """)
+        self.update()
+
 class Window(QMainWindow):
     _wall_ready = Signal(object, object)
     _dir_ready = Signal(int, object, object)
@@ -900,6 +1248,11 @@ class Window(QMainWindow):
         self.settings_page.backRequested.connect(self.close_settings)
         self.stack.addWidget(self.settings_page)
 
+        self.edit_page = EditPage(self)
+        self.edit_page.closed.connect(self.close_edit)
+        self.edit_page.saved.connect(self._on_edit_saved)
+        self.stack.addWidget(self.edit_page)
+
         area = QApplication.primaryScreen().availableGeometry()
         self.resize(min(1280, int(area.width() * .75)), min(800, int(area.height() * .8)))
         self.move(area.center() - self.rect().center())
@@ -923,8 +1276,8 @@ class Window(QMainWindow):
         self.video.viewport().setMouseTracking(True)
         self.edge_cursor = False
 
-        self.open_button = QPushButton("Open image", self.video, clicked=self.pick, objectName="open")
-        self.settings_button = QPushButton("Open settings", self.video, clicked=self.open_settings, objectName="open")
+        self.open_button = HomeLinkButton("\uE8E5", "Open image", self.pick, self.video)
+        self.settings_button = HomeLinkButton("\uE713", "Open settings", self.open_settings, self.video)
         self.open_button.setVisible(not path)
         self.settings_button.setVisible(not path)
 
@@ -972,6 +1325,8 @@ class Window(QMainWindow):
     def _on_escape(self):
         if self.stack.currentWidget() is self.settings_page:
             self.close_settings()
+        elif self.stack.currentWidget() is self.edit_page:
+            self.close_edit()
         else:
             self.showNormal()
 
@@ -1003,7 +1358,7 @@ class Window(QMainWindow):
     def fit_window(self):
         """Shrink or grow the window to the photo so there is no frame around it."""
         m = self.video.m
-        if self.stack.currentWidget() is self.settings_page:
+        if self.stack.currentWidget() is not self.video:
             return
         if not m.width or self.isMaximized() or self.isFullScreen():
             return
@@ -1063,7 +1418,7 @@ class Window(QMainWindow):
     def watch_cursor(self):
         if not self.isVisible() or QApplication.mouseButtons() != Qt.NoButton:
             return
-        if self.stack.currentWidget() is self.settings_page:
+        if self.stack.currentWidget() is not self.video:
             if not self.shown:
                 self.slide(True)
             return
@@ -1079,7 +1434,7 @@ class Window(QMainWindow):
         self.video.viewport().update()
 
     def hide_bars(self):
-        if self.stack.currentWidget() is self.settings_page:
+        if self.stack.currentWidget() is not self.video:
             return
         if not (self.isMaximized() or self.isFullScreen()) and self.cursor_inside():
             return
@@ -1290,6 +1645,17 @@ class Window(QMainWindow):
         self.setWindowTitle(name)
         self.place()
 
+    def close_edit(self):
+        self.stack.setCurrentWidget(self.video)
+        name = self.path.name if self.path else "Photos"
+        self.title.setText(name)
+        self.setWindowTitle(name)
+        self.place()
+
+    def _on_edit_saved(self, out_path):
+        self.close_edit()
+        self.toast("\ue73e", "Edited copy saved")
+
     # ---- menu & theme ----
     def _ensure_menu(self):
         if self.menu is None:
@@ -1332,7 +1698,7 @@ class Window(QMainWindow):
         add(self.menu, "Delete", self.delete)
 
     def contextMenuEvent(self, e):
-        if self.stack.currentWidget() is self.settings_page:
+        if self.stack.currentWidget() is not self.video:
             return
         self._ensure_menu().popup(e.globalPos())
 
@@ -1471,137 +1837,15 @@ class Window(QMainWindow):
             f"Modified {QDateTime.fromSecsSinceEpoch(int(s.st_mtime)).toString('yyyy-MM-dd HH:mm')}")
 
     def edit_image(self):
-        """Edit dialog: rotate, flip, aspect-ratio crop presets, and resize."""
+        """Open the in-window Edit page (no floating dialog)."""
         if self.path.suffix.lower() == ".gif":
             return self.error("Editing works on still images only.")
-        from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QListView, QSpinBox
-        Image, _ = pil()
-        src = Image.open(decode(self.path)).convert("RGBA")
-        state = {"rot": 0, "fh": False, "fv": False, "preset": "Original"}
-        presets = {"Original": None, "1:1": 1.0, "4:3": 4 / 3, "3:2": 3 / 2, "16:9": 16 / 9, "9:16": 9 / 16}
-
-        def apply_ops(im):
-            if state["rot"]:
-                im = im.rotate(-state["rot"], expand=True)
-            if state["fh"]:
-                im = im.transpose(Image.FLIP_LEFT_RIGHT)
-            if state["fv"]:
-                im = im.transpose(Image.FLIP_TOP_BOTTOM)
-            ratio = presets.get(state["preset"])
-            if ratio:
-                iw, ih = im.size
-                cur = iw / ih
-                if cur > ratio:
-                    nw = max(1, round(ih * ratio))
-                    x = (iw - nw) // 2
-                    im = im.crop((x, 0, x + nw, ih))
-                else:
-                    nh = max(1, round(iw / ratio))
-                    y = (ih - nh) // 2
-                    im = im.crop((0, y, iw, y + nh))
-            return im
-
-        def to_qpix(im):
-            raw = im.tobytes("raw", "RGBA")
-            qi = QImage(raw, im.width, im.height, im.width * 4, QImage.Format_RGBA8888)
-            return QPixmap.fromImage(qi.copy())
-
-        dlg = QDialog(self)
-        dlg.setWindowTitle("Edit image")
-        dlg.resize(680, 520)
-        ly = QVBoxLayout(dlg)
-        ly.setContentsMargins(20, 18, 20, 18)
-        ly.setSpacing(12)
-
-        preview = QLabel(dlg)
-        preview.setAlignment(Qt.AlignCenter)
-        preview.setMinimumHeight(280)
-        ly.addWidget(preview, 1)
-
-        # Rotate / Flip / Preset row
-        ops = QHBoxLayout(); ops.setSpacing(8)
-        rl = QPushButton("Rotate left")
-        rr = QPushButton("Rotate right")
-        fh = QPushButton("Flip H")
-        fv = QPushButton("Flip V")
-        preset_box = QComboBox()
-        preset_box.setView(QListView())
-        preset_box.addItems(list(presets.keys()))
-        preset_box.setMaxVisibleItems(len(presets))
-        preset_box.view().setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        for b in (rl, rr, fh, fv, preset_box):
-            ops.addWidget(b)
-        ly.addLayout(ops)
-
-        # Resize row
-        dims = QHBoxLayout(); dims.setSpacing(10)
-        dims.addWidget(QLabel("Width"))
-        w_spin = QSpinBox(); w_spin.setRange(1, 30000)
-        dims.addWidget(w_spin)
-        dims.addWidget(QLabel("Height"))
-        h_spin = QSpinBox(); h_spin.setRange(1, 30000)
-        dims.addWidget(h_spin)
-        lock = QCheckBox("Lock ratio"); lock.setChecked(True)
-        dims.addWidget(lock)
-        dims.addStretch(1)
-        ly.addLayout(dims)
-
-        # Action row
-        acts = QHBoxLayout()
-        acts.addStretch(1)
-        cancel_btn = QPushButton("Cancel")
-        save_btn = QPushButton("Save copy"); save_btn.setDefault(True)
-        acts.addWidget(cancel_btn); acts.addWidget(save_btn)
-        ly.addLayout(acts)
-
-        def refresh(update_dims=True):
-            im = apply_ops(src)
-            if update_dims:
-                w_spin.blockSignals(True); h_spin.blockSignals(True)
-                w_spin.setValue(im.width); h_spin.setValue(im.height)
-                w_spin.blockSignals(False); h_spin.blockSignals(False)
-            thumb = im.copy()
-            thumb.thumbnail((620, 320))
-            preview.setPixmap(to_qpix(thumb))
-
-        def on_w(val):
-            if lock.isChecked():
-                im = apply_ops(src)
-                h_spin.blockSignals(True)
-                h_spin.setValue(max(1, round(im.height * val / max(1, im.width))))
-                h_spin.blockSignals(False)
-
-        def on_h(val):
-            if lock.isChecked():
-                im = apply_ops(src)
-                w_spin.blockSignals(True)
-                w_spin.setValue(max(1, round(im.width * val / max(1, im.height))))
-                w_spin.blockSignals(False)
-
-        rl.clicked.connect(lambda: (state.__setitem__("rot", (state["rot"] - 90) % 360), refresh()))
-        rr.clicked.connect(lambda: (state.__setitem__("rot", (state["rot"] + 90) % 360), refresh()))
-        fh.clicked.connect(lambda: (state.__setitem__("fh", not state["fh"]), refresh()))
-        fv.clicked.connect(lambda: (state.__setitem__("fv", not state["fv"]), refresh()))
-        preset_box.currentTextChanged.connect(lambda t: (state.__setitem__("preset", t), refresh()))
-        w_spin.valueChanged.connect(on_w)
-        h_spin.valueChanged.connect(on_h)
-        cancel_btn.clicked.connect(dlg.reject)
-        save_btn.clicked.connect(dlg.accept)
-        refresh()
-
-        if dlg.exec() != QDialog.Accepted:
-            return
-        out = apply_ops(src)
-        tw, th = w_spin.value(), h_spin.value()
-        if (tw, th) != out.size:
-            out = out.resize((tw, th), Image.Resampling.LANCZOS)
-        f, _ = QFileDialog.getSaveFileName(
-            self, "Save edited copy", str(self.path.with_name(self.path.stem + "_edited.png")))
-        if f:
-            if Path(f).suffix.lower() in (".jpg", ".jpeg", ".bmp"):
-                out = out.convert("RGB")
-            out.save(f)
-            self.toast("\ue73e", "Edited copy saved")
+        self._init_deferred()
+        self.edit_page.open_file(self.path)
+        self.title.setText("Edit")
+        self.stack.setCurrentWidget(self.edit_page)
+        self.slide(True)
+        self.place()
 
     def delete(self):
         if QMessageBox.question(self, "Delete", f"Move {self.path.name} to the Recycle Bin?") != QMessageBox.Yes:
