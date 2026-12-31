@@ -878,43 +878,166 @@ class FitStack(QStackedWidget):
         return w.minimumSizeHint() if w else QSize(0, 0)
 
 class CropPreview(QWidget):
-    """Live preview canvas with crisp white L-shaped corner crop brackets."""
+    """Interactive live preview with draggable white corner crop brackets."""
+    cropChanged = Signal(tuple)  # normalized (x1, y1, x2, y2)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._pix = None
+        self._crop = (0.0, 0.0, 1.0, 1.0)
+        self._img_rect = QRectF()
+        self._drag = None
+        self._aspect = None  # optional locked width/height ratio
         self.setMinimumHeight(0)
+        self.setMouseTracking(True)
 
-    def set_pixmap(self, pix):
+    def set_pixmap(self, pix, reset_crop=True):
         self._pix = pix
+        if reset_crop:
+            self._crop = (0.0, 0.0, 1.0, 1.0)
         self.update()
+
+    def set_crop(self, crop):
+        self._crop = crop
+        self.update()
+
+    def set_aspect(self, ratio):
+        self._aspect = ratio
+        self.update()
+
+    def crop_rect_norm(self):
+        return self._crop
+
+    def _compute_img_rect(self):
+        if self._pix is None or self._pix.isNull():
+            return QRectF()
+        pad = 24
+        avail = self.rect().adjusted(pad, pad, -pad, -pad)
+        scaled = self._pix.size().scaled(avail.size(), Qt.KeepAspectRatio)
+        x = avail.x() + (avail.width() - scaled.width()) // 2
+        y = avail.y() + (avail.height() - scaled.height()) // 2
+        return QRectF(x, y, scaled.width(), scaled.height())
+
+    def _crop_screen_rect(self):
+        r = self._img_rect
+        x1, y1, x2, y2 = self._crop
+        return QRectF(r.left() + x1 * r.width(), r.top() + y1 * r.height(),
+                      (x2 - x1) * r.width(), (y2 - y1) * r.height())
+
+    def _hit_corner(self, pos):
+        c = self._crop_screen_rect()
+        if c.isEmpty():
+            return None
+        tol = 18.0
+        for name, pt in (("tl", c.topLeft()), ("tr", c.topRight()),
+                         ("bl", c.bottomLeft()), ("br", c.bottomRight())):
+            if abs(pos.x() - pt.x()) <= tol and abs(pos.y() - pt.y()) <= tol:
+                return name
+        return None
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self._img_rect = self._compute_img_rect()
+            corner = self._hit_corner(e.position())
+            if corner:
+                self._drag = corner
+                e.accept()
+                return
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        self._img_rect = self._compute_img_rect()
+        if not self._drag:
+            corner = self._hit_corner(e.position())
+            if corner in ("tl", "br"):
+                self.setCursor(Qt.SizeFDiagCursor)
+            elif corner in ("tr", "bl"):
+                self.setCursor(Qt.SizeBDiagCursor)
+            else:
+                self.unsetCursor()
+            return
+        r = self._img_rect
+        if r.width() <= 1 or r.height() <= 1:
+            return
+        nx = max(0.0, min(1.0, (e.position().x() - r.left()) / r.width()))
+        ny = max(0.0, min(1.0, (e.position().y() - r.top()) / r.height()))
+        x1, y1, x2, y2 = self._crop
+        min_sz = 0.05
+        if self._drag == "tl":
+            x1 = min(nx, x2 - min_sz)
+            y1 = min(ny, y2 - min_sz)
+        elif self._drag == "tr":
+            x2 = max(nx, x1 + min_sz)
+            y1 = min(ny, y2 - min_sz)
+        elif self._drag == "bl":
+            x1 = min(nx, x2 - min_sz)
+            y2 = max(ny, y1 + min_sz)
+        elif self._drag == "br":
+            x2 = max(nx, x1 + min_sz)
+            y2 = max(ny, y1 + min_sz)
+        if self._aspect and self._pix and self._pix.height() > 0:
+            # Keep preset aspect ratio in pixel coordinates while dragging
+            iw, ih = self._pix.width(), self._pix.height()
+            px_w = (x2 - x1) * iw
+            px_h = px_w / self._aspect
+            nh = px_h / ih
+            if self._drag in ("tl", "tr"):
+                if y2 - nh < 0:
+                    nh = y2
+                    nw = nh * ih * self._aspect / iw
+                    if self._drag == "tl":
+                        x1 = x2 - nw
+                    else:
+                        x2 = x1 + nw
+                y1 = max(0.0, y2 - nh)
+            else:
+                if y1 + nh > 1:
+                    nh = 1.0 - y1
+                    nw = nh * ih * self._aspect / iw
+                    if self._drag == "bl":
+                        x1 = x2 - nw
+                    else:
+                        x2 = x1 + nw
+                y2 = min(1.0, y1 + nh)
+        self._crop = (max(0.0, x1), max(0.0, y1), min(1.0, x2), min(1.0, y2))
+        self.update()
+        self.cropChanged.emit(self._crop)
+
+    def mouseReleaseEvent(self, e):
+        if self._drag:
+            self._drag = None
+            e.accept()
+            return
+        super().mouseReleaseEvent(e)
 
     def paintEvent(self, e):
         if self._pix is None or self._pix.isNull():
             return
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        pad = 24
-        avail = self.rect().adjusted(pad, pad, -pad, -pad)
-        scaled = self._pix.size().scaled(avail.size(), Qt.KeepAspectRatio)
-        x = avail.x() + (avail.width() - scaled.width()) // 2
-        y = avail.y() + (avail.height() - scaled.height()) // 2
-        r = QRectF(x, y, scaled.width(), scaled.height())
+        r = self._img_rect = self._compute_img_rect()
         p.drawPixmap(r, self._pix, QRectF(self._pix.rect()))
-        # Subtle white corner brackets (like MS Photos crop view)
-        blen = min(22.0, r.width() * 0.15, r.height() * 0.15)
-        p.setPen(QPen(QColor("white"), 2.6, Qt.SolidLine, Qt.SquareCap))
-        # Top-left
-        p.drawLine(QPointF(r.left(), r.top()), QPointF(r.left() + blen, r.top()))
-        p.drawLine(QPointF(r.left(), r.top()), QPointF(r.left(), r.top() + blen))
-        # Top-right
-        p.drawLine(QPointF(r.right(), r.top()), QPointF(r.right() - blen, r.top()))
-        p.drawLine(QPointF(r.right(), r.top()), QPointF(r.right(), r.top() + blen))
-        # Bottom-left
-        p.drawLine(QPointF(r.left(), r.bottom()), QPointF(r.left() + blen, r.bottom()))
-        p.drawLine(QPointF(r.left(), r.bottom()), QPointF(r.left(), r.bottom() - blen))
-        # Bottom-right
-        p.drawLine(QPointF(r.right(), r.bottom()), QPointF(r.right() - blen, r.bottom()))
-        p.drawLine(QPointF(r.right(), r.bottom()), QPointF(r.right(), r.bottom() - blen))
+        c = self._crop_screen_rect()
+        # Dim cropped-out region when user drags or selects a preset
+        if self._crop != (0.0, 0.0, 1.0, 1.0):
+            dim = QColor(0, 0, 0, 135)
+            p.fillRect(QRectF(r.left(), r.top(), r.width(), c.top() - r.top()), dim)
+            p.fillRect(QRectF(r.left(), c.bottom(), r.width(), r.bottom() - c.bottom()), dim)
+            p.fillRect(QRectF(r.left(), c.top(), c.left() - r.left(), c.height()), dim)
+            p.fillRect(QRectF(c.right(), c.top(), r.right() - c.right(), c.height()), dim)
+            p.setPen(QPen(QColor(255, 255, 255, 110), 1.0))
+            p.drawRect(c)
+        # Crisp white L-shaped corner crop brackets
+        blen = min(22.0, c.width() * 0.22, c.height() * 0.22)
+        p.setPen(QPen(QColor("white"), 2.8, Qt.SolidLine, Qt.SquareCap))
+        p.drawLine(QPointF(c.left(), c.top()), QPointF(c.left() + blen, c.top()))
+        p.drawLine(QPointF(c.left(), c.top()), QPointF(c.left(), c.top() + blen))
+        p.drawLine(QPointF(c.right(), c.top()), QPointF(c.right() - blen, c.top()))
+        p.drawLine(QPointF(c.right(), c.top()), QPointF(c.right(), c.top() + blen))
+        p.drawLine(QPointF(c.left(), c.bottom()), QPointF(c.left() + blen, c.bottom()))
+        p.drawLine(QPointF(c.left(), c.bottom()), QPointF(c.left(), c.bottom() - blen))
+        p.drawLine(QPointF(c.right(), c.bottom()), QPointF(c.right() - blen, c.bottom()))
+        p.drawLine(QPointF(c.right(), c.bottom()), QPointF(c.right(), c.bottom() - blen))
         p.end()
 
 class EditPage(QWidget):
@@ -967,8 +1090,9 @@ class EditPage(QWidget):
         tly.addWidget(self.cancel_btn)
         root.addWidget(top)
 
-        # Live preview with crop corner brackets
+        # Live preview with draggable crop corner brackets
         self.preview = CropPreview(self)
+        self.preview.cropChanged.connect(self._on_crop_drag)
         root.addWidget(self.preview, 1)
 
         # Bottom controls: rotate, aspect-ratio preset, flip, reset, and clean resize inputs
@@ -1065,7 +1189,7 @@ class EditPage(QWidget):
         self.restyle()
         self._refresh()
 
-    def _apply_ops(self):
+    def _oriented_src(self):
         Image = self._pil_mod
         im = self._src
         if self._state["rot"]:
@@ -1074,48 +1198,73 @@ class EditPage(QWidget):
             im = im.transpose(Image.FLIP_LEFT_RIGHT)
         if self._state["fv"]:
             im = im.transpose(Image.FLIP_TOP_BOTTOM)
-        ratio = self.PRESETS.get(self._state["preset"])
-        if ratio:
-            iw, ih = im.size
-            if iw / ih > ratio:
-                nw = max(1, round(ih * ratio))
-                x = (iw - nw) // 2
-                im = im.crop((x, 0, x + nw, ih))
-            else:
-                nh = max(1, round(iw / ratio))
-                y = (ih - nh) // 2
-                im = im.crop((0, y, iw, y + nh))
         return im
 
-    def _refresh(self):
+    def _apply_ops(self):
+        im = self._oriented_src()
+        x1, y1, x2, y2 = self.preview.crop_rect_norm()
+        if (x1, y1, x2, y2) != (0.0, 0.0, 1.0, 1.0):
+            iw, ih = im.size
+            cx1 = max(0, min(iw - 1, round(x1 * iw)))
+            cy1 = max(0, min(ih - 1, round(y1 * ih)))
+            cx2 = max(cx1 + 1, min(iw, round(x2 * iw)))
+            cy2 = max(cy1 + 1, min(ih, round(y2 * ih)))
+            im = im.crop((cx1, cy1, cx2, cy2))
+        return im
+
+    def _on_crop_drag(self, crop):
+        if self._src is None:
+            return
         im = self._apply_ops()
         self.w_spin.blockSignals(True); self.h_spin.blockSignals(True)
         self.w_spin.setValue(im.width); self.h_spin.setValue(im.height)
         self.w_spin.blockSignals(False); self.h_spin.blockSignals(False)
-        thumb = im.copy()
+
+    def _refresh(self, reset_crop=True):
+        oriented = self._oriented_src()
+        thumb = oriented.copy()
         thumb.thumbnail((1280, 900))
         raw = thumb.tobytes("raw", "RGBA")
         qi = QImage(raw, thumb.width, thumb.height, thumb.width * 4, QImage.Format_RGBA8888)
-        self.preview.set_pixmap(QPixmap.fromImage(qi.copy()))
+        self.preview.set_pixmap(QPixmap.fromImage(qi.copy()), reset_crop=reset_crop)
+        im = self._apply_ops()
+        self.w_spin.blockSignals(True); self.h_spin.blockSignals(True)
+        self.w_spin.setValue(im.width); self.h_spin.setValue(im.height)
+        self.w_spin.blockSignals(False); self.h_spin.blockSignals(False)
 
     def _reset(self):
         self._state = {"rot": 0, "fh": False, "fv": False, "preset": "Original"}
         self.preset_box.blockSignals(True)
         self.preset_box.setCurrentText("Original")
         self.preset_box.blockSignals(False)
-        self._refresh()
+        self.preview.set_aspect(None)
+        self._refresh(reset_crop=True)
 
     def _rotate(self, deg):
         self._state["rot"] = (self._state["rot"] + deg) % 360
-        self._refresh()
+        self._refresh(reset_crop=True)
 
     def _flip(self, key):
         self._state[key] = not self._state[key]
-        self._refresh()
+        self._refresh(reset_crop=False)
 
     def _set_preset(self, text):
         self._state["preset"] = text
-        self._refresh()
+        ratio = self.PRESETS.get(text)
+        self.preview.set_aspect(ratio)
+        if ratio and self._src is not None:
+            iw, ih = self._oriented_src().size
+            if iw / ih > ratio:
+                nw = (ih * ratio) / iw
+                x = (1.0 - nw) / 2
+                self.preview.set_crop((x, 0.0, x + nw, 1.0))
+            else:
+                nh = (iw / ratio) / ih
+                y = (1.0 - nh) / 2
+                self.preview.set_crop((0.0, y, 1.0, y + nh))
+        else:
+            self.preview.set_crop((0.0, 0.0, 1.0, 1.0))
+        self._on_crop_drag(self.preview.crop_rect_norm())
 
     def _on_w(self, val):
         if self.lock_box.isChecked() and self._src is not None:
@@ -1181,7 +1330,10 @@ class EditPage(QWidget):
           QComboBox QAbstractItemView{{background:{bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:4px;outline:0}}
           QComboBox QAbstractItemView::item{{padding:6px 10px;border-radius:4px}}
           QComboBox QAbstractItemView::item:selected{{background:{hv};color:{fg}}}
-          QCheckBox{{color:{fg};font-size:12px;font-weight:400;spacing:6px}}
+          QCheckBox{{color:{fg};font-size:12px;font-weight:400;spacing:8px;padding:2px}}
+          QCheckBox::indicator{{width:16px;height:16px;border-radius:4px;border:1.5px solid {sub};background:transparent}}
+          QCheckBox::indicator:hover{{border-color:{acc}}}
+          QCheckBox::indicator:checked{{background:{acc};border-color:{acc}}}
         """)
         self.update()
 

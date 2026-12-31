@@ -101,8 +101,83 @@ begin
   Sleep(1500);
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function CompareVersions(const A, B: String): Integer;
+var
+  PA, PB: TStringList;
+  I, MaxLen, NA, NB: Integer;
 begin
+  PA := TStringList.Create;
+  PB := TStringList.Create;
+  try
+    ExtractStrings(['.'], [], PChar(A), PA);
+    ExtractStrings(['.'], [], PChar(B), PB);
+    MaxLen := PA.Count;
+    if PB.Count > MaxLen then MaxLen := PB.Count;
+    for I := 0 to MaxLen - 1 do
+    begin
+      NA := 0; NB := 0;
+      if I < PA.Count then NA := StrToIntDef(PA[I], 0);
+      if I < PB.Count then NB := StrToIntDef(PB[I], 0);
+      if NA < NB then begin Result := -1; Exit; end;
+      if NA > NB then begin Result := 1; Exit; end;
+    end;
+    Result := 0;
+  finally
+    PA.Free;
+    PB.Free;
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  InstalledVer, NewVer: String;
+  Cmp, Code: Integer;
+  UninstKey: String;
+begin
+  UninstKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\JoshuaViewer_is1';
+  InstalledVer := '';
+  if not RegQueryStringValue(HKLM, UninstKey, 'DisplayVersion', InstalledVer) then
+    RegQueryStringValue(HKCU, UninstKey, 'DisplayVersion', InstalledVer);
+
+  NewVer := '{#SetupSetting("AppVersion")}';
+  if InstalledVer <> '' then
+  begin
+    Cmp := CompareVersions(NewVer, InstalledVer);
+    if Cmp > 0 then
+    begin
+      if MsgBox('Viewer ' + InstalledVer + ' is currently installed.' + #13#10 +
+                'Update to Viewer ' + NewVer + '?',
+                mbConfirmation, MB_YESNO) <> IDYES then
+      begin
+        Result := 'Update cancelled by user.';
+        Exit;
+      end;
+    end
+    else if Cmp < 0 then
+    begin
+      if MsgBox('A newer version of Viewer (' + InstalledVer + ') is already installed.' + #13#10 +
+                'This installer is older (' + NewVer + ').' + #13#10#13#10 +
+                'Click Yes to downgrade, or No to cancel and open the latest Releases page.',
+                mbConfirmation, MB_YESNO) <> IDYES then
+      begin
+        ShellExecAsOriginalUser('open', 'https://github.com/vuieee/image-viewer/releases/latest',
+                                '', '', SW_SHOWNORMAL, ewNoWait, Code);
+        Result := 'Downgrade cancelled by user.';
+        Exit;
+      end;
+    end
+    else
+    begin
+      if MsgBox('Viewer ' + InstalledVer + ' is already installed.' + #13#10 +
+                'Do you want to reinstall it?',
+                mbConfirmation, MB_YESNO) <> IDYES then
+      begin
+        Result := 'Reinstall cancelled by user.';
+        Exit;
+      end;
+    end;
+  end;
+
   StopViewer;
   // remove the old start-with-Windows entry
   RegDeleteValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Viewer');

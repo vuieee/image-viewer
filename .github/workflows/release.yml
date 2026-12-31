@@ -13,6 +13,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -31,6 +33,7 @@ jobs:
           }
           $ver = "1.0.$n"
           echo "version=$ver" >> $env:GITHUB_OUTPUT
+          echo "prev=$latest" >> $env:GITHUB_OUTPUT
           echo "patch=$n" >> $env:GITHUB_OUTPUT
           (Get-Content version.txt) -replace 'vers=\(1, 0, \d+, 0\)', "vers=(1, 0, $n, 0)" -replace "'1\.0\.\d+'", "'$ver'" | Set-Content version.txt
           Write-Host "Next version: $ver (previous: $latest)"
@@ -46,4 +49,21 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v${{ steps.ver.outputs.version }}" release/ViewerSetup.exe --title "Viewer ${{ steps.ver.outputs.version }}" --generate-notes
+        run: |
+          $ver = "${{ steps.ver.outputs.version }}"
+          $prev = "${{ steps.ver.outputs.prev }}"
+          $lines = @("## What's Changed", "")
+          if ($prev -and (git rev-parse --verify "refs/tags/$prev" 2>$null)) {
+            $commits = git log "$prev..HEAD" --pretty=format:"### %s%n%b%n"
+          } else {
+            $commits = git log -n 1 --pretty=format:"### %s%n%b%n"
+          }
+          if ($commits) {
+            $lines += $commits
+          }
+          if ($prev) {
+            $lines += ""
+            $lines += "**Full Changelog**: https://github.com/${{ github.repository }}/compare/$prev...v$ver"
+          }
+          $lines | Set-Content -Path release_notes.md -Encoding utf8
+          gh release create "v$ver" release/ViewerSetup.exe --title "Viewer $ver" --notes-file release_notes.md
