@@ -27,7 +27,10 @@
                             UseAeroCaptionButtons="False" />
     </shell:WindowChrome.WindowChrome>
 
-    <Grid x:Name="RootGrid" Background="Transparent" ContextMenuOpening="RootGrid_ContextMenuOpening">
+    <Grid x:Name="RootGrid" Background="Transparent" ContextMenuOpening="RootGrid_ContextMenuOpening" RenderTransformOrigin="0.5,0.5">
+        <Grid.RenderTransform>
+            <ScaleTransform x:Name="RootScale" ScaleX="1" ScaleY="1" />
+        </Grid.RenderTransform>
         <!-- ======================== VIEWER PAGE ======================== -->
         <Grid x:Name="ViewerPage" Background="Transparent">
             <Grid.RenderTransform>
@@ -43,6 +46,7 @@
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center"
                        Stretch="Uniform"
+                       UseLayoutRounding="False"
                        RenderOptions.BitmapScalingMode="Linear"
                        RenderTransformOrigin="0.5,0.5">
                     <Image.RenderTransform>
@@ -281,6 +285,9 @@
                   MouseMove="Crop_MouseMove"
                   MouseLeftButtonUp="Crop_MouseUp"
                   SizeChanged="Crop_SizeChanged">
+                <Grid.RenderTransform>
+                    <TranslateTransform x:Name="CropHostSlide" Y="0" />
+                </Grid.RenderTransform>
                 <Image x:Name="EditPreviewImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="Linear" />
                 <Canvas x:Name="CropOverlay" IsHitTestVisible="False">
                     <Rectangle x:Name="DimTop" Fill="#88000000" />
@@ -362,9 +369,15 @@
             </StackPanel>
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
-                <Button Content="&#xE921;" Click="Minimize_Click" Width="46" Height="32" Style="{DynamicResource CaptionBtnStyle}" />
-                <Button x:Name="MaxBtn" Content="&#xE922;" Click="Maximize_Click" Width="46" Height="32" Style="{DynamicResource CaptionBtnStyle}" />
-                <Button Content="&#xE8BB;" Click="Close_Click" Width="46" Height="32" Style="{DynamicResource CloseBtnStyle}" />
+                <Button Click="Minimize_Click" Width="46" Height="32" Style="{DynamicResource CaptionBtnStyle}">
+                    <local:OutlinedText Text="&#xE921;" FontSize="10" DisplayFontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FillBrush="White" OutlineBrush="#CC000000" OutlineThickness="1.8" />
+                </Button>
+                <Button x:Name="MaxBtn" Click="Maximize_Click" Width="46" Height="32" Style="{DynamicResource CaptionBtnStyle}">
+                    <local:OutlinedText x:Name="MaxGlyph" Text="&#xE922;" FontSize="10" DisplayFontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FillBrush="White" OutlineBrush="#CC000000" OutlineThickness="1.8" />
+                </Button>
+                <Button Click="Close_Click" Width="46" Height="32" Style="{DynamicResource CloseBtnStyle}">
+                    <local:OutlinedText Text="&#xE8BB;" FontSize="10" DisplayFontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FillBrush="White" OutlineBrush="#CC000000" OutlineThickness="1.8" />
+                </Button>
             </StackPanel>
         </Grid>
 

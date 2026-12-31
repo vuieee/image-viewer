@@ -51,10 +51,15 @@ public partial class MainWindow : Window
     private bool _isReduced;
 
     private double _zoomExp;
+    private double _targetZoomExp;
     private double _panX;
     private double _panY;
+    private double _targetPanX;
+    private double _targetPanY;
+    private bool _zoomAnimating;
     private bool _draggingPan;
     private Point _lastPanPt;
+    private readonly DispatcherTimer _hqTimer;
 
     private bool _isFullscreen;
     private WindowState _preFullState = WindowState.Normal;
@@ -93,6 +98,13 @@ public partial class MainWindow : Window
         {
             _toastTimer.Stop();
             ToastOverlay.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(180)));
+        };
+
+        _hqTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+        _hqTimer.Tick += (_, _) =>
+        {
+            _hqTimer.Stop();
+            RenderOptions.SetBitmapScalingMode(PhotoImage, BitmapScalingMode.Linear);
         };
 
         SourceInitialized += (_, _) =>
@@ -298,53 +310,94 @@ public partial class MainWindow : Window
         LoadCurrentImage();
     }
 
-    // ---- Zoom & Pan (smooth animated zoom, clamped >= original & to image bounds) ----
-    private void ResetZoom(bool animate = false)
+    // ---- Zoom & Pan (fast lerp via CompositionTarget.Rendering + LowQuality during motion) ----
+    private void SetFastScaling()
     {
-        _zoomExp = 0;
-        _panX = 0;
-        _panY = 0;
-        ApplyTransform(animate);
+        RenderOptions.SetBitmapScalingMode(PhotoImage, BitmapScalingMode.LowQuality);
+        _hqTimer.Stop();
+        _hqTimer.Start();
     }
 
-    private void ClampPan()
+    private void StartZoomLoop()
+    {
+        SetFastScaling();
+        if (!_zoomAnimating)
+        {
+            _zoomAnimating = true;
+            CompositionTarget.Rendering += OnZoomFrame;
+        }
+    }
+
+    private void StopZoomLoop()
+    {
+        if (_zoomAnimating)
+        {
+            _zoomAnimating = false;
+            CompositionTarget.Rendering -= OnZoomFrame;
+        }
+    }
+
+    private void OnZoomFrame(object? sender, EventArgs e)
+    {
+        const double lerp = 0.28;
+        _zoomExp += (_targetZoomExp - _zoomExp) * lerp;
+        _panX += (_targetPanX - _panX) * lerp;
+        _panY += (_targetPanY - _panY) * lerp;
+
+        bool done = Math.Abs(_targetZoomExp - _zoomExp) < 0.002
+                 && Math.Abs(_targetPanX - _panX) < 0.4
+                 && Math.Abs(_targetPanY - _panY) < 0.4;
+        if (done)
+        {
+            _zoomExp = _targetZoomExp;
+            _panX = _targetPanX;
+            _panY = _targetPanY;
+            StopZoomLoop();
+        }
+        ApplyTransformImmediate();
+    }
+
+    private void ResetZoom(bool animate = false)
+    {
+        _targetZoomExp = 0;
+        _targetPanX = 0;
+        _targetPanY = 0;
+        if (animate)
+        {
+            StartZoomLoop();
+        }
+        else
+        {
+            StopZoomLoop();
+            _zoomExp = 0;
+            _panX = 0;
+            _panY = 0;
+            ApplyTransformImmediate();
+        }
+    }
+
+    private void ClampPanTargets(ref double px, ref double py, double zoomExp)
     {
         double vw = Viewport.ActualWidth;
         double vh = Viewport.ActualHeight;
         double iw = PhotoImage.ActualWidth;
         double ih = PhotoImage.ActualHeight;
-        if (vw <= 0 || vh <= 0 || iw <= 0 || ih <= 0) { _panX = _panY = 0; return; }
-        double s = Math.Pow(2, _zoomExp);
+        if (vw <= 0 || vh <= 0 || iw <= 0 || ih <= 0) { px = py = 0; return; }
+        double s = Math.Pow(2, zoomExp);
         double maxX = Math.Max(0, (iw * s - vw) / 2);
         double maxY = Math.Max(0, (ih * s - vh) / 2);
-        _panX = Math.Clamp(_panX, -maxX, maxX);
-        _panY = Math.Clamp(_panY, -maxY, maxY);
+        px = Math.Clamp(px, -maxX, maxX);
+        py = Math.Clamp(py, -maxY, maxY);
     }
 
-    private void ApplyTransform(bool animate = false)
+    private void ApplyTransformImmediate()
     {
         double s = Math.Pow(2, _zoomExp);
-        ClampPan();
-        if (animate)
-        {
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            var dur = TimeSpan.FromMilliseconds(120);
-            ZoomScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(s, dur) { EasingFunction = ease });
-            ZoomScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(s, dur) { EasingFunction = ease });
-            PanTranslate.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(_panX, dur) { EasingFunction = ease });
-            PanTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(_panY, dur) { EasingFunction = ease });
-        }
-        else
-        {
-            ZoomScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-            ZoomScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-            PanTranslate.BeginAnimation(TranslateTransform.XProperty, null);
-            PanTranslate.BeginAnimation(TranslateTransform.YProperty, null);
-            ZoomScale.ScaleX = s;
-            ZoomScale.ScaleY = s;
-            PanTranslate.X = _panX;
-            PanTranslate.Y = _panY;
-        }
+        ClampPanTargets(ref _panX, ref _panY, _zoomExp);
+        ZoomScale.ScaleX = s;
+        ZoomScale.ScaleY = s;
+        PanTranslate.X = _panX;
+        PanTranslate.Y = _panY;
     }
 
     private void Viewport_MouseWheel(object sender, MouseWheelEventArgs e)
@@ -356,10 +409,11 @@ public partial class MainWindow : Window
             var (full, _, _, _) = MediaHelper.LoadBitmap(CurrentPath, 0);
             if (full is not null) PhotoImage.Source = full;
         }
-        double next = Math.Clamp(_zoomExp + e.Delta / 480.0, 0.0, 5.0);
+        double next = Math.Clamp(_targetZoomExp + e.Delta / 480.0, 0.0, 5.0);
         if (Math.Abs(next) < 0.08) next = 0;
-        _zoomExp = next;
-        ApplyTransform(animate: true);
+        _targetZoomExp = next;
+        ClampPanTargets(ref _targetPanX, ref _targetPanY, _targetZoomExp);
+        StartZoomLoop();
         ShowToast("\uE71E", next == 0 ? "Original view" : $"{Math.Pow(2, next):P0} of original");
         e.Handled = true;
     }
@@ -367,10 +421,13 @@ public partial class MainWindow : Window
     private void Viewport_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ClickCount == 2) { ResetZoom(animate: true); ShowToast("\uE71E", "Original view"); return; }
-        if (_zoomExp > 0)
+        if (_targetZoomExp > 0)
         {
+            StopZoomLoop();
+            _zoomExp = _targetZoomExp;
             _draggingPan = true;
             _lastPanPt = e.GetPosition(Viewport);
+            SetFastScaling();
             Viewport.CaptureMouse();
         }
     }
@@ -381,8 +438,11 @@ public partial class MainWindow : Window
         var pt = e.GetPosition(Viewport);
         _panX += pt.X - _lastPanPt.X;
         _panY += pt.Y - _lastPanPt.Y;
+        _targetPanX = _panX;
+        _targetPanY = _panY;
         _lastPanPt = pt;
-        ApplyTransform();
+        SetFastScaling();
+        ApplyTransformImmediate();
     }
 
     private void Viewport_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -394,7 +454,11 @@ public partial class MainWindow : Window
         }
     }
 
-    private void Viewport_SizeChanged(object sender, SizeChangedEventArgs e) => ApplyTransform();
+    private void Viewport_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        ClampPanTargets(ref _targetPanX, ref _targetPanY, _targetZoomExp);
+        ApplyTransformImmediate();
+    }
 
     // ---- Titlebar & Chrome ----
     private void SetChromeVisible(bool visible)
@@ -430,14 +494,41 @@ public partial class MainWindow : Window
         else if (e.ButtonState == MouseButtonState.Pressed) DragMove();
     }
 
-    private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    private void Minimize_Click(object sender, RoutedEventArgs e)
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+        var dur = TimeSpan.FromMilliseconds(110);
+        var fade = new DoubleAnimation(1, 0, dur) { EasingFunction = ease };
+        fade.Completed += (_, _) =>
+        {
+            WindowState = WindowState.Minimized;
+            RootGrid.BeginAnimation(OpacityProperty, null);
+            RootGrid.Opacity = 1;
+            RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            RootScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            RootScale.ScaleX = 1;
+            RootScale.ScaleY = 1;
+        };
+        RootGrid.BeginAnimation(OpacityProperty, fade);
+        RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1, 0.95, dur) { EasingFunction = ease });
+        RootScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1, 0.95, dur) { EasingFunction = ease });
+    }
+
     private void Maximize_Click(object sender, RoutedEventArgs e) => ToggleMaximize();
     private void ToggleMaximize() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
     private void Window_StateChanged(object sender, EventArgs e)
     {
-        MaxBtn.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
+        MaxGlyph.Text = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
+        if (WindowState is WindowState.Maximized or WindowState.Normal)
+        {
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var dur = TimeSpan.FromMilliseconds(160);
+            RootGrid.BeginAnimation(OpacityProperty, new DoubleAnimation(0.72, 1, dur) { EasingFunction = ease });
+            RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.97, 1, dur) { EasingFunction = ease });
+            RootScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.97, 1, dur) { EasingFunction = ease });
+        }
     }
 
     private void ToggleFullscreen()
@@ -571,8 +662,6 @@ public partial class MainWindow : Window
 
         SettingsHeader.Foreground = fg;
         SecPersonalization.Foreground = fg;
-        OpenLinkText.Foreground = fg;
-        SettingsLinkText.Foreground = fg;
         BuildFluentStyles(dark);
     }
 
@@ -605,7 +694,7 @@ public partial class MainWindow : Window
         hl.Triggers.Add(hlOver);
         Resources["HoverLinkStyle"] = hl;
 
-        // Frameless home link style (underline only on hover!)
+        // Frameless home link style (accent color on hover, no underline)
         var home = new Style(typeof(Button));
         home.Setters.Add(new Setter(Control.ForegroundProperty, fg));
         home.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
@@ -614,19 +703,9 @@ public partial class MainWindow : Window
         home.Setters.Add(new Setter(Control.CursorProperty, Cursors.Hand));
         home.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Left));
         var hTpl = new ControlTemplate(typeof(Button));
-        var hStack = new FrameworkElementFactory(typeof(StackPanel));
         var hCp = new FrameworkElementFactory(typeof(ContentPresenter));
-        hStack.AppendChild(hCp);
-        var hLine = new FrameworkElementFactory(typeof(Rectangle));
-        hLine.Name = "HoverLine";
-        hLine.SetValue(FrameworkElement.HeightProperty, 1.2);
-        hLine.SetValue(Shape.FillProperty, acc);
-        hLine.SetValue(FrameworkElement.MarginProperty, new Thickness(30, 1, 0, 0));
-        hLine.SetValue(UIElement.OpacityProperty, 0.0);
-        hStack.AppendChild(hLine);
-        hTpl.VisualTree = hStack;
+        hTpl.VisualTree = hCp;
         var hTr = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-        hTr.Setters.Add(new Setter(UIElement.OpacityProperty, 1.0, "HoverLine"));
         hTr.Setters.Add(new Setter(Control.ForegroundProperty, acc));
         hTpl.Triggers.Add(hTr);
         home.Setters.Add(new Setter(Control.TemplateProperty, hTpl));
@@ -655,7 +734,7 @@ public partial class MainWindow : Window
             st.Setters.Add(new Setter(Control.TemplateProperty, tpl));
             return st;
         }
-        Resources["CaptionBtnStyle"] = MakeCap(new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)));
+        Resources["CaptionBtnStyle"] = MakeCap(new SolidColorBrush(Color.FromArgb(64, 0, 0, 0)));
         Resources["CloseBtnStyle"] = MakeCap(new SolidColorBrush(Color.FromRgb(232, 17, 35)));
 
         // Icon button style
@@ -1808,20 +1887,26 @@ public partial class MainWindow : Window
     {
         _presetsBarOpen = !_presetsBarOpen;
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var dur = TimeSpan.FromMilliseconds(180);
+        var dur = TimeSpan.FromMilliseconds(190);
 
         if (_presetsBarOpen)
         {
             CropPresetsBar.Visibility = Visibility.Visible;
             CropPresetsBar.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
-            CropPresetsSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(8, 0, dur) { EasingFunction = ease });
+            CropPresetsSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, 0, dur) { EasingFunction = ease });
+            // Smoothly glide the preview thumbnail up as the preset strip expands
+            CropHostSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14, 0, dur) { EasingFunction = ease });
+            CropHost.BeginAnimation(OpacityProperty, new DoubleAnimation(0.82, 1, dur) { EasingFunction = ease });
         }
         else
         {
-            var fade = new DoubleAnimation(CropPresetsBar.Opacity, 0, TimeSpan.FromMilliseconds(130)) { EasingFunction = ease };
+            var fade = new DoubleAnimation(CropPresetsBar.Opacity, 0, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease };
             fade.Completed += (_, _) => { if (!_presetsBarOpen) CropPresetsBar.Visibility = Visibility.Collapsed; };
             CropPresetsBar.BeginAnimation(OpacityProperty, fade);
-            CropPresetsSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, 8, TimeSpan.FromMilliseconds(130)) { EasingFunction = ease });
+            CropPresetsSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, 10, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
+            // Smoothly glide the preview thumbnail back down as the preset strip collapses
+            CropHostSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-14, 0, dur) { EasingFunction = ease });
+            CropHost.BeginAnimation(OpacityProperty, new DoubleAnimation(0.82, 1, dur) { EasingFunction = ease });
         }
     }
 
