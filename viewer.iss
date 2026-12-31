@@ -101,31 +101,38 @@ begin
   Sleep(1500);
 end;
 
+function NextVersionPart(var S: String): Integer;
+var
+  P: Integer;
+begin
+  P := Pos('.', S);
+  if P > 0 then
+  begin
+    Result := StrToIntDef(Copy(S, 1, P - 1), 0);
+    Delete(S, 1, P);
+  end
+  else
+  begin
+    Result := StrToIntDef(S, 0);
+    S := '';
+  end;
+end;
+
 function CompareVersions(const A, B: String): Integer;
 var
-  PA, PB: TStringList;
-  I, MaxLen, NA, NB: Integer;
+  SA, SB: String;
+  NA, NB: Integer;
 begin
-  PA := TStringList.Create;
-  PB := TStringList.Create;
-  try
-    ExtractStrings(['.'], [], PChar(A), PA);
-    ExtractStrings(['.'], [], PChar(B), PB);
-    MaxLen := PA.Count;
-    if PB.Count > MaxLen then MaxLen := PB.Count;
-    for I := 0 to MaxLen - 1 do
-    begin
-      NA := 0; NB := 0;
-      if I < PA.Count then NA := StrToIntDef(PA[I], 0);
-      if I < PB.Count then NB := StrToIntDef(PB[I], 0);
-      if NA < NB then begin Result := -1; Exit; end;
-      if NA > NB then begin Result := 1; Exit; end;
-    end;
-    Result := 0;
-  finally
-    PA.Free;
-    PB.Free;
+  SA := A;
+  SB := B;
+  while (SA <> '') or (SB <> '') do
+  begin
+    NA := NextVersionPart(SA);
+    NB := NextVersionPart(SB);
+    if NA < NB then begin Result := -1; Exit; end;
+    if NA > NB then begin Result := 1; Exit; end;
   end;
+  Result := 0;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
