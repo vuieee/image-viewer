@@ -5,9 +5,9 @@
 
 # Preview
 
-![Viewer opened](assets/viewerdisplayed.png)
+![Viewer opened](assets/viewer.png)
 
-![Viewer showing a sample image](assets/viewerdisplaying.png)
+![Viewer showing a sample image](assets/viewersample.png)
 
 # Features
 
