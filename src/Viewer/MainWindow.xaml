@@ -9,7 +9,8 @@
         Width="1120" Height="700"
         MinWidth="320" MinHeight="200"
         Background="Transparent"
-        WindowStyle="None"
+        WindowStyle="SingleBorderWindow"
+        ResizeMode="CanResize"
         AllowDrop="True"
         DragOver="Window_DragOver"
         Drop="Window_Drop"
@@ -21,16 +22,14 @@
         Icon="viewer.ico">
 
     <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="0"
-                            ResizeBorderThickness="6"
-                            GlassFrameThickness="-1"
-                            UseAeroCaptionButtons="False" />
+        <shell:WindowChrome GlassFrameThickness="0"
+                            CornerRadius="0"
+                            CaptionHeight="0"
+                            UseAeroCaptionButtons="False"
+                            ResizeBorderThickness="6" />
     </shell:WindowChrome.WindowChrome>
 
-    <Grid x:Name="RootGrid" Background="Transparent" ContextMenuOpening="RootGrid_ContextMenuOpening" RenderTransformOrigin="0.5,0.5">
-        <Grid.RenderTransform>
-            <ScaleTransform x:Name="RootScale" ScaleX="1" ScaleY="1" />
-        </Grid.RenderTransform>
+    <Grid x:Name="RootGrid" Background="Transparent" ContextMenuOpening="RootGrid_ContextMenuOpening">
         <!-- ======================== VIEWER PAGE ======================== -->
         <Grid x:Name="ViewerPage" Background="Transparent">
             <Grid.RenderTransform>
@@ -285,42 +284,50 @@
                   MouseMove="Crop_MouseMove"
                   MouseLeftButtonUp="Crop_MouseUp"
                   SizeChanged="Crop_SizeChanged">
-                <Grid.RenderTransform>
-                    <TranslateTransform x:Name="CropHostSlide" Y="0" />
-                </Grid.RenderTransform>
-                <Image x:Name="EditPreviewImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="Linear" />
-                <Canvas x:Name="CropOverlay" IsHitTestVisible="False">
-                    <Rectangle x:Name="DimTop" Fill="#88000000" />
-                    <Rectangle x:Name="DimBottom" Fill="#88000000" />
-                    <Rectangle x:Name="DimLeft" Fill="#88000000" />
-                    <Rectangle x:Name="DimRight" Fill="#88000000" />
-                    <Rectangle x:Name="CropOutline" Stroke="#80FFFFFF" StrokeThickness="1" Fill="Transparent" />
-                    <Line x:Name="GridV1" Stroke="#66FFFFFF" StrokeThickness="1" Visibility="Collapsed" />
-                    <Line x:Name="GridV2" Stroke="#66FFFFFF" StrokeThickness="1" Visibility="Collapsed" />
-                    <Line x:Name="GridH1" Stroke="#66FFFFFF" StrokeThickness="1" Visibility="Collapsed" />
-                    <Line x:Name="GridH2" Stroke="#66FFFFFF" StrokeThickness="1" Visibility="Collapsed" />
-                    <Border x:Name="CropBadge" Background="#CC181818" CornerRadius="6" Padding="10,4" Visibility="Collapsed">
-                        <TextBlock x:Name="CropBadgeText" Foreground="White" FontSize="12" FontWeight="SemiBold" />
-                    </Border>
-                    <Path x:Name="CornerTL" Stroke="White" StrokeThickness="3" />
-                    <Path x:Name="CornerTR" Stroke="White" StrokeThickness="3" />
-                    <Path x:Name="CornerBL" Stroke="White" StrokeThickness="3" />
-                    <Path x:Name="CornerBR" Stroke="White" StrokeThickness="3" />
-                </Canvas>
+                <Grid x:Name="CropPreviewGroup" RenderTransformOrigin="0.5,0">
+                    <Grid.RenderTransform>
+                        <TransformGroup>
+                            <ScaleTransform x:Name="CropPreviewScale" ScaleX="1" ScaleY="1" />
+                            <TranslateTransform x:Name="CropPreviewSlide" Y="0" />
+                        </TransformGroup>
+                    </Grid.RenderTransform>
+                    <Image x:Name="EditPreviewImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="Linear" />
+                    <Canvas x:Name="CropOverlay" IsHitTestVisible="False">
+                        <Rectangle x:Name="DimTop" Fill="#88000000" />
+                        <Rectangle x:Name="DimBottom" Fill="#88000000" />
+                        <Rectangle x:Name="DimLeft" Fill="#88000000" />
+                        <Rectangle x:Name="DimRight" Fill="#88000000" />
+                        <Rectangle x:Name="CropOutline" Stroke="#80FFFFFF" StrokeThickness="1" Fill="Transparent" />
+                        <Line x:Name="GridV1" Stroke="#66FFFFFF" StrokeThickness="1" Visibility="Collapsed" />
+                        <Line x:Name="GridV2" Stroke="#66FFFFFF" StrokeThickness="1" Visibility="Collapsed" />
+                        <Line x:Name="GridH1" Stroke="#66FFFFFF" StrokeThickness="1" Visibility="Collapsed" />
+                        <Line x:Name="GridH2" Stroke="#66FFFFFF" StrokeThickness="1" Visibility="Collapsed" />
+                        <Border x:Name="CropBadge" Background="#CC181818" CornerRadius="6" Padding="10,4" Visibility="Collapsed">
+                            <TextBlock x:Name="CropBadgeText" Foreground="White" FontSize="12" FontWeight="SemiBold" />
+                        </Border>
+                        <Path x:Name="CornerTL" Stroke="White" StrokeThickness="3" />
+                        <Path x:Name="CornerTR" Stroke="White" StrokeThickness="3" />
+                        <Path x:Name="CornerBL" Stroke="White" StrokeThickness="3" />
+                        <Path x:Name="CornerBR" Stroke="White" StrokeThickness="3" />
+                    </Canvas>
+                </Grid>
+
+                <!-- Floating MS Photos-style aspect ratio preset strip (zero image reflow/jank) -->
+                <Border x:Name="CropPresetsBar" Visibility="Collapsed" Opacity="0"
+                        VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,4"
+                        Background="#D8202024" BorderBrush="#28FFFFFF" BorderThickness="1"
+                        CornerRadius="8" Padding="6,6" MaxWidth="920">
+                    <Border.RenderTransform>
+                        <TranslateTransform x:Name="CropPresetsSlide" Y="12" />
+                    </Border.RenderTransform>
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="CropPresetsPanel" Orientation="Horizontal" HorizontalAlignment="Center" />
+                    </ScrollViewer>
+                </Border>
             </Grid>
 
-            <!-- Bottom toolbar: rotate, MS Photos aspect-ratio strip, flip, reset, resize -->
+            <!-- Bottom toolbar: rotate, Free toggle, flip, reset, resize -->
             <StackPanel Grid.Row="2" Margin="24,6,24,18" HorizontalAlignment="Center">
-                <!-- Expandable MS Photos-style aspect ratio preset strip -->
-                <ScrollViewer x:Name="CropPresetsBar" Visibility="Collapsed" Opacity="0"
-                              HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
-                              Margin="0,0,0,10" MaxWidth="920">
-                    <ScrollViewer.RenderTransform>
-                        <TranslateTransform x:Name="CropPresetsSlide" Y="8" />
-                    </ScrollViewer.RenderTransform>
-                    <StackPanel x:Name="CropPresetsPanel" Orientation="Horizontal" HorizontalAlignment="Center" />
-                </ScrollViewer>
-
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,10">
                     <Button Click="EditRotateLeft_Click" Width="34" Height="34" Style="{DynamicResource IconBtnStyle}" ToolTip="Rotate left">
                         <Path Data="M 8,3 A 5,5 0 1 0 12.6,9.8 M 8,3 L 5.4,1.3 M 8,3 L 5.4,4.8" Stroke="{DynamicResource FgBrush}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="16" Height="16" />

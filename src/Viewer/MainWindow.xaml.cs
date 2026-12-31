@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+﻿using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -46,6 +47,7 @@ public partial class MainWindow : Window
     private int _index;
     private int _scanGen;
     private int _loadGen;
+    private readonly ConcurrentDictionary<string, (BitmapSource Bitmap, int RealW, int RealH, bool Reduced)> _prefetchCache = new(StringComparer.OrdinalIgnoreCase);
     private int _realW;
     private int _realH;
     private bool _isReduced;
@@ -109,8 +111,10 @@ public partial class MainWindow : Window
 
         SourceInitialized += (_, _) =>
         {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            NativeMethods.InitWindowFrame(this);
             NativeMethods.ApplyMica(this, AppPrefs.Current.Theme == "dark", AppPrefs.Current.Transparency);
-            if (HwndSource.FromHwnd(new WindowInteropHelper(this).Handle) is { } src)
+            if (HwndSource.FromHwnd(hwnd) is { } src)
                 src.AddHook(WndProc);
         };
         ApplyTheme(includeNativeMica: false);
@@ -184,6 +188,7 @@ public partial class MainWindow : Window
                     int idx = found.FindIndex(f => string.Equals(f, active, StringComparison.OrdinalIgnoreCase));
                     _index = idx >= 0 ? idx : 0;
                     UpdateTitleMeta();
+                    PrefetchNeighbors((int)Math.Max(SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight));
                 });
             });
         }
@@ -204,6 +209,15 @@ public partial class MainWindow : Window
         UpdateMenuEnabled();
 
         int maxDim = (int)Math.Max(SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
+
+        // Instant hit if this neighbor was already preloaded
+        if (_prefetchCache.TryGetValue(path, out var cached))
+        {
+            ApplyLoadedBitmap(cached.Bitmap, cached.RealW, cached.RealH, cached.Reduced);
+            PrefetchNeighbors(maxDim);
+            return;
+        }
+
         try
         {
             var fi = new FileInfo(path);
@@ -214,11 +228,16 @@ public partial class MainWindow : Window
                     try
                     {
                         var res = MediaHelper.LoadBitmap(path, maxDim);
-                        Dispatcher.BeginInvoke(() =>
+                        if (res.Bitmap is not null)
                         {
-                            if (gen != _loadGen) return;
-                            ApplyLoadedBitmap(res.Bitmap, res.RealWidth, res.RealHeight, res.Reduced);
-                        });
+                            CachePrefetch(path, res.Bitmap, res.RealWidth, res.RealHeight, res.Reduced);
+                            Dispatcher.BeginInvoke(() =>
+                            {
+                                if (gen != _loadGen) return;
+                                ApplyLoadedBitmap(res.Bitmap, res.RealWidth, res.RealHeight, res.Reduced);
+                                PrefetchNeighbors(maxDim);
+                            });
+                        }
                     }
                     catch (Exception ex)
                     {
@@ -228,11 +247,46 @@ public partial class MainWindow : Window
                 return;
             }
             var loaded = MediaHelper.LoadBitmap(path, maxDim);
-            ApplyLoadedBitmap(loaded.Bitmap, loaded.RealWidth, loaded.RealHeight, loaded.Reduced);
+            if (loaded.Bitmap is not null)
+            {
+                CachePrefetch(path, loaded.Bitmap, loaded.RealWidth, loaded.RealHeight, loaded.Reduced);
+                ApplyLoadedBitmap(loaded.Bitmap, loaded.RealWidth, loaded.RealHeight, loaded.Reduced);
+                PrefetchNeighbors(maxDim);
+            }
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, ex.Message, "Viewer");
+        }
+    }
+
+    private void CachePrefetch(string path, BitmapSource bmp, int rw, int rh, bool reduced)
+    {
+        if (_prefetchCache.Count > 6)
+            _prefetchCache.Clear();
+        _prefetchCache[path] = (bmp, rw, rh, reduced);
+    }
+
+    private void PrefetchNeighbors(int maxDim)
+    {
+        if (_files.Count <= 1) return;
+        int nextIdx = (_index + 1) % _files.Count;
+        int prevIdx = (_index - 1 + _files.Count) % _files.Count;
+        string[] targets = nextIdx == prevIdx ? [_files[nextIdx]] : [_files[nextIdx], _files[prevIdx]];
+
+        foreach (string target in targets)
+        {
+            if (_prefetchCache.ContainsKey(target)) continue;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var res = MediaHelper.LoadBitmap(target, maxDim);
+                    if (res.Bitmap is not null)
+                        CachePrefetch(target, res.Bitmap, res.RealWidth, res.RealHeight, res.Reduced);
+                }
+                catch { }
+            });
         }
     }
 
@@ -313,9 +367,8 @@ public partial class MainWindow : Window
     // ---- Zoom & Pan (fast lerp via CompositionTarget.Rendering + LowQuality during motion) ----
     private void SetFastScaling()
     {
-        RenderOptions.SetBitmapScalingMode(PhotoImage, BitmapScalingMode.LowQuality);
+        // Keep Linear bilinear filtering continuously so zooming/maximizing never shimmers or snaps
         _hqTimer.Stop();
-        _hqTimer.Start();
     }
 
     private void StartZoomLoop()
@@ -339,14 +392,14 @@ public partial class MainWindow : Window
 
     private void OnZoomFrame(object? sender, EventArgs e)
     {
-        const double lerp = 0.28;
+        const double lerp = 0.34;
         _zoomExp += (_targetZoomExp - _zoomExp) * lerp;
         _panX += (_targetPanX - _panX) * lerp;
         _panY += (_targetPanY - _panY) * lerp;
 
-        bool done = Math.Abs(_targetZoomExp - _zoomExp) < 0.002
-                 && Math.Abs(_targetPanX - _panX) < 0.4
-                 && Math.Abs(_targetPanY - _panY) < 0.4;
+        bool done = Math.Abs(_targetZoomExp - _zoomExp) < 0.005
+                 && Math.Abs(_targetPanX - _panX) < 0.5
+                 && Math.Abs(_targetPanY - _panY) < 0.5;
         if (done)
         {
             _zoomExp = _targetZoomExp;
@@ -456,6 +509,7 @@ public partial class MainWindow : Window
 
     private void Viewport_SizeChanged(object sender, SizeChangedEventArgs e)
     {
+        SetFastScaling();
         ClampPanTargets(ref _targetPanX, ref _targetPanY, _targetZoomExp);
         ApplyTransformImmediate();
     }
@@ -494,41 +548,20 @@ public partial class MainWindow : Window
         else if (e.ButtonState == MouseButtonState.Pressed) DragMove();
     }
 
-    private void Minimize_Click(object sender, RoutedEventArgs e)
-    {
-        var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
-        var dur = TimeSpan.FromMilliseconds(110);
-        var fade = new DoubleAnimation(1, 0, dur) { EasingFunction = ease };
-        fade.Completed += (_, _) =>
-        {
-            WindowState = WindowState.Minimized;
-            RootGrid.BeginAnimation(OpacityProperty, null);
-            RootGrid.Opacity = 1;
-            RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-            RootScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-            RootScale.ScaleX = 1;
-            RootScale.ScaleY = 1;
-        };
-        RootGrid.BeginAnimation(OpacityProperty, fade);
-        RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1, 0.95, dur) { EasingFunction = ease });
-        RootScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1, 0.95, dur) { EasingFunction = ease });
-    }
-
+    private void Minimize_Click(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
     private void Maximize_Click(object sender, RoutedEventArgs e) => ToggleMaximize();
-    private void ToggleMaximize() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+    private void ToggleMaximize()
+    {
+        if (WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(this);
+        else SystemCommands.MaximizeWindow(this);
+    }
+    private void Close_Click(object sender, RoutedEventArgs e) => SystemCommands.CloseWindow(this);
 
     private void Window_StateChanged(object sender, EventArgs e)
     {
         MaxGlyph.Text = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
-        if (WindowState is WindowState.Maximized or WindowState.Normal)
-        {
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            var dur = TimeSpan.FromMilliseconds(160);
-            RootGrid.BeginAnimation(OpacityProperty, new DoubleAnimation(0.72, 1, dur) { EasingFunction = ease });
-            RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.97, 1, dur) { EasingFunction = ease });
-            RootScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.97, 1, dur) { EasingFunction = ease });
-        }
+        RootGrid.Margin = WindowState == WindowState.Maximized ? new Thickness(7, 7, 7, 7) : new Thickness(0);
+        SetFastScaling();
     }
 
     private void ToggleFullscreen()
@@ -550,7 +583,8 @@ public partial class MainWindow : Window
     {
         ToastGlyph.Text = ToastGlyphS1.Text = ToastGlyphS2.Text = ToastGlyphS3.Text = ToastGlyphS4.Text = glyph;
         ToastText.Text = ToastTextS1.Text = ToastTextS2.Text = ToastTextS3.Text = ToastTextS4.Text = text;
-        ToastOverlay.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(120)));
+        if (ToastOverlay.Opacity < 0.99)
+            ToastOverlay.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(100)));
         _toastTimer.Stop();
         _toastTimer.Start();
     }
@@ -634,6 +668,9 @@ public partial class MainWindow : Window
 
         if (includeNativeMica)
             NativeMethods.ApplyMica(this, dark, trans);
+        RootGrid.Background = trans
+            ? Brushes.Transparent
+            : new SolidColorBrush(dark ? Color.FromRgb(32, 32, 32) : Color.FromRgb(243, 243, 243));
 
         var fg = new SolidColorBrush(dark ? Colors.White : Color.FromRgb(27, 27, 27));
         var sub = new SolidColorBrush(dark ? Color.FromRgb(181, 181, 181) : Color.FromRgb(95, 95, 95));
@@ -662,6 +699,8 @@ public partial class MainWindow : Window
 
         SettingsHeader.Foreground = fg;
         SecPersonalization.Foreground = fg;
+        CropPresetsBar.Background = new SolidColorBrush(dark ? Color.FromArgb(220, 32, 32, 36) : Color.FromArgb(235, 245, 245, 245));
+        CropPresetsBar.BorderBrush = bd;
         BuildFluentStyles(dark);
     }
 
@@ -1037,6 +1076,8 @@ public partial class MainWindow : Window
         cm.Setters.Add(new Setter(Control.TemplateProperty, cmTpl));
         cm.Setters.Add(new Setter(Control.ForegroundProperty, fg));
         cm.Setters.Add(new Setter(Control.FontSizeProperty, 13.0));
+        cm.Setters.Add(new Setter(TextOptions.TextFormattingModeProperty, TextFormattingMode.Display));
+        cm.Setters.Add(new Setter(FrameworkElement.UseLayoutRoundingProperty, true));
         Resources["FluentContextMenuStyle"] = cm;
 
         var sepStyle = new Style(typeof(Separator));
@@ -1053,7 +1094,7 @@ public partial class MainWindow : Window
         var miStyle = new Style(typeof(MenuItem));
         miStyle.Setters.Add(new Setter(Control.ForegroundProperty, fg));
         miStyle.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
-        miStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(10, 7, 16, 7)));
+        miStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(10, 8, 16, 9)));
         miStyle.Setters.Add(new Setter(Control.CursorProperty, Cursors.Hand));
         var miTpl = new ControlTemplate(typeof(MenuItem));
         var miBdr = new FrameworkElementFactory(typeof(Border));
@@ -1079,7 +1120,7 @@ public partial class MainWindow : Window
         var miHeader = new FrameworkElementFactory(typeof(ContentPresenter));
         miHeader.SetValue(ContentPresenter.ContentSourceProperty, "Header");
         miHeader.SetValue(Grid.ColumnProperty, 1);
-        miHeader.SetValue(FrameworkElement.MarginProperty, new Thickness(6, 0, 12, 0));
+        miHeader.SetValue(FrameworkElement.MarginProperty, new Thickness(6, 0, 12, 2));
         miHeader.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         miGrid.AppendChild(miHeader);
         var miArr = new FrameworkElementFactory(typeof(TextBlock));
@@ -1293,7 +1334,11 @@ public partial class MainWindow : Window
             ResizeMode = ResizeMode.NoResize,
             Icon = Icon
         };
-        dlg.SourceInitialized += (_, _) => NativeMethods.ApplyMica(dlg, dark, trans);
+        dlg.SourceInitialized += (_, _) =>
+        {
+            NativeMethods.InitWindowFrame(dlg);
+            NativeMethods.ApplyMica(dlg, dark, trans);
+        };
 
         var outer = new StackPanel { Margin = new Thickness(18, 14, 18, 16) };
         var allLines = new List<string>();
@@ -1567,9 +1612,16 @@ public partial class MainWindow : Window
             MessageBox.Show(this, "Editing works on still images only.", "Viewer");
             return;
         }
-        var (full, _, _, _) = MediaHelper.LoadBitmap(path, 0);
-        if (full is null) return;
-        _editSrc = full;
+
+        // Reuse the already-decoded BitmapSource immediately (zero UI-thread decode stall)
+        if (PhotoImage.Source is not BitmapSource existing)
+        {
+            var (loaded, _, _, _) = MediaHelper.LoadBitmap(path, 0);
+            if (loaded is null) return;
+            existing = loaded;
+        }
+
+        _editSrc = existing;
         _editRot = 0;
         _editFlipH = false;
         _editFlipV = false;
@@ -1578,13 +1630,35 @@ public partial class MainWindow : Window
         _presetsBarOpen = false;
         CropPresetsBar.Visibility = Visibility.Collapsed;
         CropPresetsBar.Opacity = 0;
+        CropPreviewScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        CropPreviewScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        CropPreviewSlide.BeginAnimation(TranslateTransform.YProperty, null);
+        CropPreviewScale.ScaleX = CropPreviewScale.ScaleY = 1;
+        CropPreviewSlide.Y = 0;
         PresetToggleText.Text = "Free";
-        BuildCropPresetStrip();
+        if (_presetButtons.Count == 0)
+            BuildCropPresetStrip();
         _normCrop = new Rect(0, 0, 1, 1);
         FadeInPage(EditPage, ViewerPage, SettingsPage);
         UpdateTitleMeta();
         SetChromeVisible(true);
         RefreshEditPreview(resetCrop: true);
+
+        // If viewing a screen-reduced preview, upgrade _editSrc to full resolution in the background
+        if (_isReduced)
+        {
+            string editPath = path;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var (full, _, _, _) = MediaHelper.LoadBitmap(editPath, 0);
+                    if (full is not null)
+                        Dispatcher.BeginInvoke(() => { if (EditPage.Visibility == Visibility.Visible) _editSrc = full; });
+                }
+                catch { }
+            });
+        }
     }
 
     private void CloseEdit_Click(object sender, RoutedEventArgs e)
@@ -1597,7 +1671,9 @@ public partial class MainWindow : Window
     private void RefreshEditPreview(bool resetCrop = false)
     {
         if (_editSrc is null) return;
-        var oriented = MediaHelper.ApplyEdit(_editSrc, _editRot, _editFlipH, _editFlipV, new Rect(0, 0, 1, 1), 0, 0);
+        BitmapSource oriented = (_editRot == 0 && !_editFlipH && !_editFlipV)
+            ? _editSrc
+            : MediaHelper.ApplyEdit(_editSrc, _editRot, _editFlipH, _editFlipV, new Rect(0, 0, 1, 1), 0, 0);
         EditPreviewImage.Source = oriented;
         if (resetCrop) _normCrop = new Rect(0, 0, 1, 1);
         UpdateEditDims(oriented);
@@ -1617,7 +1693,7 @@ public partial class MainWindow : Window
     private Rect GetPreviewImageRect()
     {
         if (EditPreviewImage.ActualWidth <= 0 || EditPreviewImage.ActualHeight <= 0) return Rect.Empty;
-        var tl = EditPreviewImage.TranslatePoint(new Point(0, 0), CropHost);
+        var tl = EditPreviewImage.TranslatePoint(new Point(0, 0), CropPreviewGroup);
         return new Rect(tl.X, tl.Y, EditPreviewImage.ActualWidth, EditPreviewImage.ActualHeight);
     }
 
@@ -1707,7 +1783,7 @@ public partial class MainWindow : Window
 
     private void Crop_MouseDown(object sender, MouseButtonEventArgs e)
     {
-        var corner = HitCorner(e.GetPosition(CropHost));
+        var corner = HitCorner(e.GetPosition(CropPreviewGroup));
         if (corner is not null)
         {
             _cropDragCorner = corner;
@@ -1718,7 +1794,7 @@ public partial class MainWindow : Window
 
     private void Crop_MouseMove(object sender, MouseEventArgs e)
     {
-        var p = e.GetPosition(CropHost);
+        var p = e.GetPosition(CropPreviewGroup);
         if (_cropDragCorner is null)
         {
             var c = HitCorner(p);
@@ -1887,26 +1963,27 @@ public partial class MainWindow : Window
     {
         _presetsBarOpen = !_presetsBarOpen;
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var dur = TimeSpan.FromMilliseconds(190);
+        var dur = TimeSpan.FromMilliseconds(200);
 
         if (_presetsBarOpen)
         {
             CropPresetsBar.Visibility = Visibility.Visible;
             CropPresetsBar.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
-            CropPresetsSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, 0, dur) { EasingFunction = ease });
-            // Smoothly glide the preview thumbnail up as the preset strip expands
-            CropHostSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14, 0, dur) { EasingFunction = ease });
-            CropHost.BeginAnimation(OpacityProperty, new DoubleAnimation(0.82, 1, dur) { EasingFunction = ease });
+            CropPresetsSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14, 0, dur) { EasingFunction = ease });
+            // Smooth transform-only scale + shift upward (zero layout reflow, full space when closed)
+            CropPreviewScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.84, dur) { EasingFunction = ease });
+            CropPreviewScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.84, dur) { EasingFunction = ease });
+            CropPreviewSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-6, dur) { EasingFunction = ease });
         }
         else
         {
-            var fade = new DoubleAnimation(CropPresetsBar.Opacity, 0, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease };
+            var fade = new DoubleAnimation(CropPresetsBar.Opacity, 0, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease };
             fade.Completed += (_, _) => { if (!_presetsBarOpen) CropPresetsBar.Visibility = Visibility.Collapsed; };
             CropPresetsBar.BeginAnimation(OpacityProperty, fade);
-            CropPresetsSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, 10, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
-            // Smoothly glide the preview thumbnail back down as the preset strip collapses
-            CropHostSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-14, 0, dur) { EasingFunction = ease });
-            CropHost.BeginAnimation(OpacityProperty, new DoubleAnimation(0.82, 1, dur) { EasingFunction = ease });
+            CropPresetsSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, 14, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+            CropPreviewScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, dur) { EasingFunction = ease });
+            CropPreviewScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, dur) { EasingFunction = ease });
+            CropPreviewSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, dur) { EasingFunction = ease });
         }
     }
 

@@ -29,20 +29,23 @@ public partial class App : Application
 
         var win = new MainWindow(initialPath);
         MainWindow = win;
-
-        SingleInstance.StartServer(_ipcCts.Token, path =>
-        {
-            win.Dispatcher.BeginInvoke(() =>
-            {
-                if (!string.IsNullOrEmpty(path) && File.Exists(path))
-                    win.OpenFile(Path.GetFullPath(path));
-                if (win.WindowState == WindowState.Minimized)
-                    win.WindowState = WindowState.Normal;
-                win.Activate();
-            });
-        });
-
         win.Show();
+
+        // Start IPC listener after first window show so it doesn't compete with startup rendering
+        win.Dispatcher.BeginInvoke(() =>
+        {
+            SingleInstance.StartServer(_ipcCts.Token, path =>
+            {
+                win.Dispatcher.BeginInvoke(() =>
+                {
+                    if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                        win.OpenFile(Path.GetFullPath(path));
+                    if (win.WindowState == WindowState.Minimized)
+                        win.WindowState = WindowState.Normal;
+                    win.Activate();
+                });
+            });
+        }, System.Windows.Threading.DispatcherPriority.Background);
     }
 
     protected override void OnExit(ExitEventArgs e)

@@ -104,25 +104,40 @@ public static class NativeMethods
         return SHFileOperationW(ref op) == 0 && !op.fAnyOperationsAborted;
     }
 
+    public static void InitWindowFrame(Window window)
+    {
+        IntPtr hwnd = new WindowInteropHelper(window).EnsureHandle();
+        int corner = 2; // DWMWCP_ROUND
+        int border = unchecked((int)0xFFFFFFFE); // DWMWA_COLOR_NONE
+        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref border, sizeof(int));
+        var margins = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+        DwmExtendFrameIntoClientArea(hwnd, ref margins);
+    }
+
     public static void ApplyMica(Window window, bool dark, bool transparency)
     {
         IntPtr hwnd = new WindowInteropHelper(window).EnsureHandle();
         int dm = dark ? 1 : 0;
-        int corner = 2; // DWMWCP_ROUND
-        int border = unchecked((int)0xFFFFFFFE); // DWMWA_COLOR_NONE
         int backdrop = transparency ? 2 : 1; // 2 = True Mica (DWMSBT_MAINWINDOW), 1 = None
-        DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dm, sizeof(int));
-        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
-        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref border, sizeof(int));
-        DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
-        var margins = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
-        DwmExtendFrameIntoClientArea(hwnd, ref margins);
+        var target = HwndSource.FromHwnd(hwnd)?.CompositionTarget;
+        Color solid = dark ? Color.FromRgb(32, 32, 32) : Color.FromRgb(243, 243, 243);
 
-        if (HwndSource.FromHwnd(hwnd)?.CompositionTarget is { } target)
+        DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dm, sizeof(int));
+        if (transparency)
         {
-            target.BackgroundColor = transparency
-                ? Colors.Transparent
-                : (dark ? Color.FromRgb(32, 32, 32) : Color.FromRgb(243, 243, 243));
+            DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+            if (target is not null) target.BackgroundColor = Colors.Transparent;
+        }
+        else
+        {
+            // Keep target opaque and wait for WPF to present the solid frame before turning off Mica
+            if (target is not null) target.BackgroundColor = solid;
+            window.Dispatcher.BeginInvoke(() =>
+            {
+                int off = 1;
+                DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref off, sizeof(int));
+            }, System.Windows.Threading.DispatcherPriority.Render);
         }
     }
 
