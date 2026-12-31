@@ -1,5 +1,6 @@
 build/
 dist/
+publish/
 release/
 __pycache__/
 *.spec

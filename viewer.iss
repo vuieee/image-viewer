@@ -28,7 +28,7 @@ Type: dirifempty; Name: "{app}"
 Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
-Source: "viewer.dist\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+Source: "publish\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Viewer"; Filename: "{app}\Viewer.exe"

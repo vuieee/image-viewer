@@ -2,7 +2,7 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: [viewer.py, viewer.iss, viewer.ico, version.txt, .github/workflows/release.yml]
+    paths: [src/Viewer/**, viewer.iss, viewer.ico, .github/workflows/release.yml]
   workflow_dispatch:
 
 permissions:
@@ -12,15 +12,14 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-dotnet@v4
         with:
-          python-version: "3.13"
-      - run: pip install nuitka ordered-set zstandard PySide6 pillow pillow-heif rawpy send2trash winrt-runtime winrt-Windows.Foundation winrt-Windows.Storage winrt-Windows.System.UserProfile
+          dotnet-version: "9.0.x"
       - run: choco install innosetup -y --no-progress
-      - name: Determine & stamp version
+      - name: Determine version
         id: ver
         env:
           GH_TOKEN: ${{ github.token }}
@@ -34,13 +33,12 @@ jobs:
           $ver = "1.0.$n"
           echo "version=$ver" >> $env:GITHUB_OUTPUT
           echo "prev=$latest" >> $env:GITHUB_OUTPUT
-          echo "patch=$n" >> $env:GITHUB_OUTPUT
-          (Get-Content version.txt) -replace 'vers=\(1, 0, \d+, 0\)', "vers=(1, 0, $n, 0)" -replace "'1\.0\.\d+'", "'$ver'" | Set-Content version.txt
           Write-Host "Next version: $ver (previous: $latest)"
 
-      - run: |
+      - name: Publish WPF app
+        run: |
           $ver = "${{ steps.ver.outputs.version }}"
-          python -m nuitka --standalone --assume-yes-for-downloads --enable-plugin=pyside6 --windows-console-mode=disable --output-filename=Viewer.exe --windows-icon-from-ico=viewer.ico --include-data-file=viewer.ico=viewer.ico --include-data-file=version.txt=version.txt --product-name=Viewer --file-version="$ver.0" --product-version="$ver.0" --include-package=winrt.windows.storage --include-package=winrt.windows.system.userprofile --include-package-data=winrt --noinclude-dlls=qt6pdf.dll --nofollow-import-to=tkinter,unittest,pydoc,doctest,PySide6.QtPdf,PySide6.QtQml,PySide6.QtQuick,PySide6.QtSql,PySide6.QtTest,PySide6.QtXml,PySide6.QtOpenGL,PySide6.QtMultimedia,PySide6.QtMultimediaWidgets,PySide6.QtWebEngineCore,PySide6.QtWebEngineWidgets,PySide6.Qt3DCore,PySide6.QtCharts,PySide6.QtDataVisualization viewer.py
+          dotnet publish src/Viewer/Viewer.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:Version="$ver" -o publish
       - name: Build installer
         run: |
           $ver = "${{ steps.ver.outputs.version }}"
