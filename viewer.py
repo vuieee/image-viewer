@@ -145,13 +145,26 @@ def convert(path):
         p = QPainter(img); r.render(p); p.end()
         img.save(str(out))
         return out
-    Image, ImageOps = pil()
     if ext in RAW:
         import rawpy
         with rawpy.imread(str(path)) as raw:
+            try:
+                thumb = raw.extract_thumb()
+                if thumb.format == rawpy.ThumbFormat.JPEG:
+                    jpg = out.with_suffix(".jpg")
+                    jpg.write_bytes(thumb.data)
+                    return jpg
+                elif thumb.format == rawpy.ThumbFormat.BITMAP:
+                    Image, _ = pil()
+                    Image.fromarray(thumb.data).save(out, compress_level=1)
+                    return out
+            except Exception:
+                pass
+            Image, _ = pil()
             Image.fromarray(raw.postprocess(use_camera_wb=True)).save(out, compress_level=1)
-    else:
-        ImageOps.exif_transpose(Image.open(path)).save(out, compress_level=1)
+        return out
+    Image, ImageOps = pil()
+    ImageOps.exif_transpose(Image.open(path)).save(out, compress_level=1)
     return out
 
 class Player:
@@ -262,8 +275,24 @@ class Canvas(QGraphicsView):
         self.c = QPointF(self.m.width / 2, self.m.height / 2)
         self.apply()
 
+    def clamp_center(self, s):
+        if s <= 0 or not self.m.width or not self.m.height:
+            return
+        half_w = self.viewport().width() / (2 * s)
+        half_h = self.viewport().height() / (2 * s)
+        if self.m.width > half_w * 2:
+            cx = max(half_w, min(self.m.width - half_w, self.c.x()))
+        else:
+            cx = self.m.width / 2
+        if self.m.height > half_h * 2:
+            cy = max(half_h, min(self.m.height - half_h, self.c.y()))
+        else:
+            cy = self.m.height / 2
+        self.c = QPointF(cx, cy)
+
     def apply(self):
         s = self.scale_now()
+        self.clamp_center(s)
         self.resetTransform(); self.scale(s, s); self.centerOn(self.c)
         self.sharpen(s)
 
@@ -358,9 +387,29 @@ def outlined(widget, text, font, color, x=None):
     p.fillPath(path, color)
 
 class Title(QLabel):
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self._meta = ""
+
+    def set_meta(self, meta):
+        self._meta = meta
+        self.update()
+
     def paintEvent(self, e):
         font = QFont("Segoe UI Variable Text"); font.setPixelSize(13)
         outlined(self, self.text(), font, QColor("white"), 3)
+        if self._meta:
+            m = QFontMetricsF(font)
+            tw = m.horizontalAdvance(self.text())
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            mf = QFont("Segoe UI Variable Text"); mf.setPixelSize(11)
+            mm = QFontMetricsF(mf)
+            path = QPainterPath()
+            path.addText(3 + tw + 12, (self.height() + mm.ascent() - mm.descent()) / 2, mf, self._meta)
+            p.strokePath(path, QPen(QColor(0, 0, 0, 170), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.fillPath(path, QColor(255, 255, 255, 185))
+            p.end()
 
 class CaptionButton(QPushButton):
     def __init__(self, glyph, fn, hover):
@@ -395,7 +444,7 @@ ICONS = {
     "Open in File Explorer": 0xEC50, "Settings": 0xE713, "Delete": 0xE74D,
 }
 
-_PREFS_DEFAULT = {"theme": "dark", "transparency": True}
+_PREFS_DEFAULT = {"theme": "dark", "transparency": True, "confirm_delete": True, "last_dir": ""}
 _prefs = None
 
 def _prefs_file():
@@ -415,6 +464,10 @@ def load_prefs():
                         _prefs["theme"] = data["theme"]
                     if isinstance(data.get("transparency"), bool):
                         _prefs["transparency"] = data["transparency"]
+                    if isinstance(data.get("confirm_delete"), bool):
+                        _prefs["confirm_delete"] = data["confirm_delete"]
+                    if isinstance(data.get("last_dir"), str):
+                        _prefs["last_dir"] = data["last_dir"]
         except Exception:
             pass
     return _prefs
@@ -848,8 +901,16 @@ class SettingsPage(QWidget):
         self.trans_sw = ToggleSwitch(prefs["transparency"])
         self.trans_sw.toggled.connect(self._on_trans)
 
+        self.del_lbl = QLabel("On" if prefs["confirm_delete"] else "Off")
+        self.del_lbl.setObjectName("card_sub")
+        self.del_lbl.setFixedWidth(26)
+        self.del_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.del_sw = ToggleSwitch(prefs["confirm_delete"])
+        self.del_sw.toggled.connect(self._on_del)
+
         col.addWidget(make_card("\uE790", "Theme", "Choose light or dark mode for the viewer", [self.theme_box]))
         col.addWidget(make_card("\uE706", "Transparency", "Enable Mica backdrop and Acrylic menus", [self.trans_lbl, self.trans_sw]))
+        col.addWidget(make_card("\uE74D", "Ask before deleting", "Show a confirmation dialog when moving images to Recycle Bin", [self.del_lbl, self.del_sw]))
 
         sec2 = QLabel("About"); sec2.setObjectName("sec")
         col.addWidget(sec2)
@@ -889,6 +950,12 @@ class SettingsPage(QWidget):
         self.win.apply_theme()
         self.restyle()
 
+    def _on_del(self, checked):
+        prefs = load_prefs()
+        prefs["confirm_delete"] = bool(checked)
+        self.del_lbl.setText("On" if checked else "Off")
+        save_prefs(prefs)
+
     def restyle(self):
         prefs = load_prefs()
         dark = prefs["theme"] == "dark"
@@ -902,11 +969,14 @@ class SettingsPage(QWidget):
         pop_list_bg = "#2b2b2b" if dark else "#ffffff"
         hv_bg = "rgba(255,255,255,20)" if dark else "rgba(0,0,0,12)"
         self.trans_sw.setDark(dark)
+        self.del_sw.setDark(dark)
         self.theme_box.blockSignals(True)
         self.theme_box.setCurrentText("Dark" if dark else "Light")
         self.theme_box.blockSignals(False)
         self.trans_sw.setChecked(prefs["transparency"])
         self.trans_lbl.setText("On" if prefs["transparency"] else "Off")
+        self.del_sw.setChecked(prefs["confirm_delete"])
+        self.del_lbl.setText("On" if prefs["confirm_delete"] else "Off")
         self.ver_lbl.setText(f"Version {app_version()}")
         self.setStyleSheet(f"""
           QPushButton#back_btn{{font-family:"Segoe Fluent Icons";font-size:14px;color:{fg};background:transparent;border:0;border-radius:6px}}
@@ -1408,6 +1478,7 @@ class Window(QMainWindow):
     def __init__(self, path):
         super().__init__(flags=Qt.Window | Qt.CustomizeWindowHint | Qt.WindowTitleHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAcceptDrops(True)
         self.ahead = Prefetch()
         self.files, self.i = [], 0
         self._scan_gen = 0
@@ -1491,11 +1562,12 @@ class Window(QMainWindow):
         self.watch = QTimer(self, interval=30, timeout=self.watch_cursor); self.watch.start()
         QApplication.instance().installEventFilter(self)
         for key, fn in (("Left", lambda: self.step(-1)), ("Right", lambda: self.step(1)),
-                        ("Space", lambda: self.video.m.toggle_pause()),
+                        ("Space", self._toggle_gif),
                         ("F", self.fullscreen), ("F11", self.fullscreen),
                         ("Esc", self._on_escape),
                         ("Ctrl+O", lambda: self.run(self.pick, "Open…")),
-                        ("Ctrl+S", lambda: self.run(self.save_as, "Save as")),
+                        ("Ctrl+S", self._on_ctrl_s),
+                        ("Ctrl+R", self._on_ctrl_r),
                         ("Ctrl+P", lambda: self.run(self.print_, "Print")),
                         ("Ctrl+C", lambda: self.run(self.copy, "Copy")),
                         ("Ctrl+Shift+C", lambda: self.run(lambda: QApplication.clipboard().setText(f'"{self.path}"'), "Copy as path")),
@@ -1507,6 +1579,40 @@ class Window(QMainWindow):
             QShortcut(QKeySequence(key), self, activated=fn)
         self.idle = QTimer(self, singleShot=True, interval=2000, timeout=self.hide_bars)
         self.place()
+
+    def _toggle_gif(self):
+        if self.stack.currentWidget() is self.video and self.video.m.movie is not None:
+            self.video.m.toggle_pause()
+            self.toast("\ue768" if self.video.m.paused else "\ue769",
+                       "Paused" if self.video.m.paused else "Playing")
+
+    def _on_ctrl_s(self):
+        if self.stack.currentWidget() is self.edit_page:
+            self.edit_page._save()
+        else:
+            self.run(self.save_as, "Save as")
+
+    def _on_ctrl_r(self):
+        if self.stack.currentWidget() is self.edit_page:
+            self.edit_page._rotate(90)
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            for u in e.mimeData().urls():
+                if u.isLocalFile() and Path(u.toLocalFile()).suffix.lower() in MEDIA:
+                    e.acceptProposedAction()
+                    return
+        e.ignore()
+
+    def dropEvent(self, e):
+        for u in e.mimeData().urls():
+            p = Path(u.toLocalFile())
+            if p.is_file() and p.suffix.lower() in MEDIA:
+                self.close_settings()
+                self.close_edit()
+                self.open(p.resolve())
+                e.acceptProposedAction()
+                return
 
     def _on_escape(self):
         if self.stack.currentWidget() is self.settings_page:
@@ -1667,6 +1773,12 @@ class Window(QMainWindow):
             self._dir_ready.emit(gen, path, files)
         threading.Thread(target=work, daemon=True).start()
 
+    def _update_title_meta(self):
+        if len(self.files) > 1 and self.stack.currentWidget() is self.video:
+            self.title.set_meta(f"{self.i + 1}/{len(self.files)}")
+        else:
+            self.title.set_meta("")
+
     def _on_dir_ready(self, gen, path, files):
         if gen != self._scan_gen or not files:
             return
@@ -1678,6 +1790,7 @@ class Window(QMainWindow):
             self.i = files.index(path)
         else:
             self.i = 0
+        self._update_title_meta()
         self.prefetch()
 
     @property
@@ -1710,6 +1823,7 @@ class Window(QMainWindow):
         path = self.path
         self.setWindowTitle(path.name)
         self.title.setText(path.name)
+        self._update_title_meta()
         ready = self.ahead.take(path)
         ext = path.suffix.lower()
         if ready is None and ext not in ANIMATED:
@@ -1941,10 +2055,15 @@ class Window(QMainWindow):
 
     def pick(self):
         images = " ".join(f"*{x}" for x in sorted(MEDIA))
-        f, _ = QFileDialog.getOpenFileName(self, "Open image", "", f"Images ({images})")
+        prefs = load_prefs()
+        start = prefs["last_dir"] if (prefs["last_dir"] and os.path.isdir(prefs["last_dir"])) else ""
+        f, _ = QFileDialog.getOpenFileName(self, "Open image", start, f"Images ({images})")
         if f:
+            p = Path(f).resolve()
+            prefs["last_dir"] = str(p.parent)
+            save_prefs(prefs)
             self.close_settings()
-            self.open(Path(f).resolve())
+            self.open(p)
 
     def still(self):
         """Current picture; for animated GIFs, the current frame."""
@@ -1957,8 +2076,12 @@ class Window(QMainWindow):
     def save_as(self):
         import shutil
         Image, _ = pil()
-        f, _ = QFileDialog.getSaveFileName(self, "Save as", str(self.path))
+        prefs = load_prefs()
+        start = str(self.path)
+        f, _ = QFileDialog.getSaveFileName(self, "Save as", start)
         if f and Path(f).resolve() != self.path:
+            prefs["last_dir"] = str(Path(f).resolve().parent)
+            save_prefs(prefs)
             if Path(f).suffix.lower() == self.path.suffix.lower():
                 shutil.copy2(self.path, f)
             else:
@@ -2217,6 +2340,18 @@ class Window(QMainWindow):
         outer.addWidget(scroll, 1)
 
         btn_row = QHBoxLayout()
+        copy_all_btn = QPushButton("Copy all")
+        def copy_all():
+            lines = []
+            for sec, rows in (("File", file_rows), ("Image", img_rows), ("Camera & EXIF", exif_rows)):
+                if rows:
+                    lines.append(f"[{sec}]")
+                    lines.extend(f"{k}: {v}" for k, v in rows)
+                    lines.append("")
+            QApplication.clipboard().setText("\n".join(lines).strip())
+            self.toast("\ue73e", "Info copied")
+        copy_all_btn.clicked.connect(copy_all)
+        btn_row.addWidget(copy_all_btn)
         btn_row.addStretch(1)
         ok_btn = QPushButton("Close"); ok_btn.setDefault(True)
         ok_btn.clicked.connect(dlg.accept)
@@ -2241,8 +2376,9 @@ class Window(QMainWindow):
         self.place()
 
     def delete(self):
-        if QMessageBox.question(self, "Delete", f"Move {self.path.name} to the Recycle Bin?") != QMessageBox.Yes:
-            return
+        if load_prefs()["confirm_delete"]:
+            if QMessageBox.question(self, "Delete", f"Move {self.path.name} to the Recycle Bin?") != QMessageBox.Yes:
+                return
         from send2trash import send2trash
         self.video.m.stop()
         send2trash(str(self.path))
@@ -2259,11 +2395,41 @@ class Window(QMainWindow):
             shutil.rmtree(_TMP, ignore_errors=True)
         e.accept()
 
+_IPC_NAME = "vuieee_Viewer_SingleInstance"
+
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    arg = str(Path(sys.argv[1]).resolve()) if len(sys.argv) > 1 else ""
+    # Single-instance forwarding (no background process; exits immediately if forwarded)
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
+    sock = QLocalSocket()
+    sock.connectToServer(_IPC_NAME)
+    if sock.waitForConnected(80):
+        if arg:
+            sock.write(arg.encode("utf-8"))
+            sock.flush()
+            sock.waitForBytesWritten(200)
+        sock.disconnectFromServer()
+        sys.exit(0)
     if sys.platform == "win32":
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("vuieee.Viewer")
     app.setWindowIcon(QIcon(str(Path(getattr(sys, "_MEIPASS", HERE)) / "viewer.ico")))
-    w = Window(sys.argv[1] if len(sys.argv) > 1 else None)
+    w = Window(arg or None)
+    server = QLocalServer(app)
+    QLocalServer.removeServer(_IPC_NAME)
+    if server.listen(_IPC_NAME):
+        def _on_ipc():
+            conn = server.nextPendingConnection()
+            if conn and conn.waitForReadyRead(200):
+                incoming = bytes(conn.readAll()).decode("utf-8", errors="ignore").strip()
+                if incoming and Path(incoming).is_file():
+                    w.close_settings()
+                    w.close_edit()
+                    w.open(Path(incoming).resolve())
+                w.raise_()
+                w.activateWindow()
+            if conn:
+                conn.disconnectFromServer()
+        server.newConnection.connect(_on_ipc)
     w.show()
     sys.exit(app.exec())
