@@ -1022,8 +1022,7 @@ class EditPage(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        dark = load_prefs()["theme"] == "dark"
-        p.fillRect(self.rect(), QColor(24, 24, 26) if dark else QColor(243, 243, 243))
+        paint_mica(self, p)
         p.end()
 
     def _ensure_built(self):
@@ -1071,6 +1070,13 @@ class EditPage(QWidget):
         self.preset_box = QComboBox()
         self.preset_box.setView(QListView())
         self.preset_box.addItems(list(self.PRESETS.keys()))
+        self.preset_box.setEditable(True)
+        self.preset_box.lineEdit().setReadOnly(True)
+        self.preset_box.lineEdit().setAlignment(Qt.AlignCenter)
+        self.preset_box.lineEdit().setCursor(Qt.PointingHandCursor)
+        self.preset_box.lineEdit().installEventFilter(self)
+        for idx in range(self.preset_box.count()):
+            self.preset_box.setItemData(idx, Qt.AlignCenter, Qt.TextAlignmentRole)
         self.preset_box.setMaxVisibleItems(len(self.PRESETS))
         self.preset_box.view().setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.preset_box.view().setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -1126,6 +1132,12 @@ class EditPage(QWidget):
         self.preset_box.currentTextChanged.connect(self._set_preset)
         self.w_spin.valueChanged.connect(self._on_w)
         self.h_spin.valueChanged.connect(self._on_h)
+
+    def eventFilter(self, obj, e):
+        if self._built and obj is self.preset_box.lineEdit() and e.type() == QEvent.MouseButtonRelease:
+            self.preset_box.showPopup()
+            return True
+        return super().eventFilter(obj, e)
 
     def open_file(self, path):
         self._ensure_built()
@@ -1249,8 +1261,10 @@ class EditPage(QWidget):
           QPushButton#edit_btn:hover{{background:{hv}}}
           QPushButton#edit_primary{{color:{acc_fg};background:{acc};border:0;border-radius:6px;padding:6px 16px;font-size:13px;font-weight:500}}
           QComboBox,QSpinBox{{background:{bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:5px 8px;font-size:13px;font-weight:400}}
+          QComboBox QLineEdit{{background:transparent;color:{fg};border:0;padding:0;font-size:13px}}
           QComboBox:hover,QSpinBox:hover{{border-color:{acc}}}
-          QComboBox::drop-down{{border:0;width:20px}}
+          QComboBox::drop-down{{border:0;width:0px}}
+          QComboBox::down-arrow{{image:none;width:0px;height:0px}}
           QComboBox QAbstractItemView{{background:{bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:4px;outline:0}}
           QComboBox QAbstractItemView::item{{padding:6px 10px;border-radius:4px}}
           QComboBox QAbstractItemView::item:selected{{background:{hv};color:{fg}}}
@@ -2003,23 +2017,36 @@ class Window(QMainWindow):
             pass
 
         dark = load_prefs()["theme"] == "dark"
+        trans = load_prefs()["transparency"]
         dlg_bg = "#202020" if dark else "#f3f3f3"
-        card_bg = "#2b2b2b" if dark else "#ffffff"
-        bd = "rgba(255,255,255,18)" if dark else "rgba(0,0,0,18)"
+        card_bg = ("rgba(43,43,43,195)" if trans else "#2b2b2b") if dark else ("rgba(255,255,255,210)" if trans else "#ffffff")
+        bd = "rgba(255,255,255,20)" if dark else "rgba(0,0,0,18)"
         fg = "#ffffff" if dark else "#1b1b1b"
         sub = "#a8a8a8" if dark else "#5f5f5f"
+        sb_bg = "rgba(255,255,255,65)" if dark else "rgba(0,0,0,55)"
+        sb_hv = "rgba(255,255,255,110)" if dark else "rgba(0,0,0,95)"
 
-        dlg = QDialog(self)
+        class InfoDialog(QDialog):
+            def paintEvent(self, e):
+                p = QPainter(self)
+                paint_mica(self, p)
+                p.end()
+
+        dlg = InfoDialog(self)
         dlg.setWindowTitle("File info")
-        dlg.resize(460, 520 if exif_rows else 400)
+        dlg.setMinimumWidth(460)
         dlg.setStyleSheet(f"""
           QDialog{{background:{dlg_bg}}}
           QScrollArea{{background:transparent;border:0}}
           QWidget#info_inner{{background:transparent}}
           QFrame#info_card{{background:{card_bg};border:1px solid {bd};border-radius:8px}}
-          QLabel#info_sec{{font-size:12px;font-weight:600;color:{fg};padding-top:6px}}
+          QLabel#info_sec{{font-size:12px;font-weight:600;color:{fg};padding-top:4px;background:transparent}}
           QLabel#info_k{{font-size:12px;color:{sub};background:transparent}}
           QLabel#info_v{{font-size:12px;color:{fg};background:transparent}}
+          QScrollBar:vertical{{background:transparent;width:6px;margin:2px 0}}
+          QScrollBar::handle:vertical{{background:{sb_bg};border-radius:3px;min-height:28px}}
+          QScrollBar::handle:vertical:hover{{background:{sb_hv}}}
+          QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical,QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{{background:transparent;height:0}}
           QPushButton{{background:{card_bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:6px 20px;font-size:13px}}
           QPushButton:hover{{border-color:{"#4cc2ff" if dark else "#0067c0"}}}
         """)
@@ -2030,9 +2057,10 @@ class Window(QMainWindow):
 
         scroll = QScrollArea(dlg)
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         inner = QWidget(); inner.setObjectName("info_inner")
         ily = QVBoxLayout(inner)
-        ily.setContentsMargins(0, 0, 4, 0)
+        ily.setContentsMargins(0, 0, 6, 0)
         ily.setSpacing(8)
 
         def add_section(title, rows):
@@ -2042,9 +2070,9 @@ class Window(QMainWindow):
             ily.addWidget(sec)
             card = QFrame(); card.setObjectName("info_card")
             form = QFormLayout(card)
-            form.setContentsMargins(14, 12, 14, 12)
+            form.setContentsMargins(14, 10, 14, 10)
             form.setHorizontalSpacing(16)
-            form.setVerticalSpacing(7)
+            form.setVerticalSpacing(6)
             form.setLabelAlignment(Qt.AlignLeft | Qt.AlignTop)
             for k, v in rows:
                 kl = QLabel(k); kl.setObjectName("info_k")
@@ -2057,7 +2085,6 @@ class Window(QMainWindow):
         add_section("File", file_rows)
         add_section("Image", img_rows)
         add_section("Camera & EXIF", exif_rows)
-        ily.addStretch(1)
         scroll.setWidget(inner)
         outer.addWidget(scroll, 1)
 
@@ -2067,6 +2094,12 @@ class Window(QMainWindow):
         ok_btn.clicked.connect(dlg.accept)
         btn_row.addWidget(ok_btn)
         outer.addLayout(btn_row)
+
+        # Auto-size vertically so normal images show everything without needing a scrollbar
+        inner.adjustSize()
+        max_h = int(self.screen().availableGeometry().height() * 0.8)
+        want_h = inner.sizeHint().height() + 86
+        dlg.resize(480, min(want_h, max_h))
         dlg.exec()
 
     def edit_image(self):
