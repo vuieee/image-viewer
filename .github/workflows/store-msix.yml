@@ -5,7 +5,7 @@ on:
       version:
         description: "Package version (4-part, e.g. 1.0.30.0)"
         required: true
-        default: "1.0.30.0"
+        default: "1.0.31.0"
 
 jobs:
   msix:

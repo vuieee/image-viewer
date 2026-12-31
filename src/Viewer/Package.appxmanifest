@@ -5,16 +5,14 @@
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap rescap">
 
-  <!-- Replace Name, Publisher, and PublisherDisplayName with the exact values from:
-       Partner Center -> Your App -> Product management -> Product identity -->
   <Identity
-    Name="REPLACE_WITH_PACKAGE_IDENTITY_NAME"
-    Publisher="CN=REPLACE_WITH_PUBLISHER_GUID"
-    Version="1.0.30.0"
+    Name="vuieee.Viewerbyvuieee"
+    Publisher="CN=6EDE807C-0622-49F1-AC48-39ABE3A77027"
+    Version="1.0.31.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>Viewer</DisplayName>
+    <DisplayName>Viewer by vuieee</DisplayName>
     <PublisherDisplayName>vuieee</PublisherDisplayName>
     <Logo>StoreAssets\StoreLogo.png</Logo>
     <Description>A minimal, borderless Windows 11 image viewer with Mica backdrop, frosted context menu, smooth zoom, animated GIF support, and built-in crop/rotate/flip/resize editing.</Description>
@@ -31,7 +29,7 @@
   <Applications>
     <Application Id="Viewer" Executable="Viewer.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="Viewer"
+        DisplayName="Viewer by vuieee"
         Description="Minimal Windows 11 image viewer"
         BackgroundColor="#202020"
         Square150x150Logo="StoreAssets\Square150x150Logo.png"
