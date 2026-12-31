@@ -27,7 +27,7 @@ jobs:
           $ver4 = "${{ github.event.inputs.version }}"
           Copy-Item src/Viewer/Package.appxmanifest msix_stage/AppxManifest.xml
           Copy-Item -Recurse src/Viewer/StoreAssets msix_stage/StoreAssets
-          (Get-Content msix_stage/AppxManifest.xml -Raw) -creplace 'Version="[^"]+"', "Version=`"$ver4`"" | Set-Content msix_stage/AppxManifest.xml -NoNewline -Encoding utf8
+          (Get-Content msix_stage/AppxManifest.xml -Raw) -creplace '(?<=\s)Version="[^"]+"', "Version=`"$ver4`"" | Set-Content msix_stage/AppxManifest.xml -NoNewline -Encoding utf8
 
       - name: Pack MSIX
         run: |
