@@ -443,103 +443,16 @@ def app_version():
         pass
     return "1.0"
 
-_wall = {}
-_wall_loading = False
-
-def _wall_cache_files():
-    base = Path(os.environ.get("LOCALAPPDATA", os.environ.get("TEMP", "."))) / "Viewer"
-    return base / "wall_thumb.png", base / "wall_meta.txt"
-
-def _compute_wallpaper_img(path, size):
-    reader = QImageReader(path)
-    src = reader.size()
-    if not src.isValid():
-        return QImage()
-    tw, th = max(1, size.width() // 12), max(1, size.height() // 12)
-    if src.width() > tw * 4 and src.height() > th * 4:
-        scaled = src.scaled(size.width(), size.height(), Qt.KeepAspectRatioByExpanding)
-        if path.lower().endswith((".jpg", ".jpeg", ".jfif")):
-            reader.setScaledSize(scaled)
-    img = reader.read()
-    if img.isNull():
-        return QImage()
-    img = img.scaled(size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-    img = img.copy((img.width() - size.width()) // 2, (img.height() - size.height()) // 2,
-                   size.width(), size.height())
-    small = img.scaled(tw, th, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-    for _ in range(2):
-        half = small.scaled(max(1, tw // 3), max(1, th // 3), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        small = half.scaled(tw, th, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-    return small
-
-def _load_wallpaper_async(size, on_ready):
-    global _wall_loading
-    if _wall_loading:
-        return
-    _wall_loading = True
-    import threading
-
-    def work():
-        global _wall_loading
-        try:
-            path = ""
-            if sys.platform == "win32":
-                buf = ctypes.create_unicode_buffer(520)
-                ctypes.windll.user32.SystemParametersInfoW(0x73, 520, buf, 0)
-                path = buf.value
-            mtime = os.path.getmtime(path) if (path and os.path.isfile(path)) else 0
-            key = (path, mtime, size.width(), size.height())
-            if key in _wall:
-                return
-            thumb_file, meta_file = _wall_cache_files()
-            meta_str = f"{path}\n{mtime}\n{size.width()}\n{size.height()}"
-            img = QImage()
-            try:
-                if meta_file.is_file() and thumb_file.is_file() and meta_file.read_text(encoding="utf-8") == meta_str:
-                    img = QImage(str(thumb_file))
-            except OSError:
-                pass
-            if img.isNull() and path:
-                img = _compute_wallpaper_img(path, size)
-                if not img.isNull():
-                    try:
-                        thumb_file.parent.mkdir(parents=True, exist_ok=True)
-                        img.save(str(thumb_file), "PNG")
-                        meta_file.write_text(meta_str, encoding="utf-8")
-                    except OSError:
-                        pass
-            on_ready(key, img)
-        finally:
-            _wall_loading = False
-
-    threading.Thread(target=work, daemon=True).start()
-
-def wallpaper_blur(size, widget=None):
-    if _wall:
-        return next(iter(_wall.values()))
-    if widget is not None:
-        win = widget.window()
-        if hasattr(win, "request_wallpaper"):
-            win.request_wallpaper(size)
-    return QPixmap()
-
 def paint_mica(widget, p, lift=0):
-    """Paint the part of the blurred wallpaper that lies behind this widget."""
+    """Let native Windows 11 GPU Mica show through when Transparency is On."""
     prefs = load_prefs()
     dark = prefs["theme"] == "dark"
-    p.fillRect(widget.rect(), QColor(32, 32, 32) if dark else QColor(243, 243, 243))
-    if not prefs["transparency"]:
-        return
-    screen = widget.screen().geometry()
-    back = wallpaper_blur(screen.size(), widget)
-    if not back.isNull():
-        at = widget.mapToGlobal(QPoint(0, 0)) - screen.topLeft()
-        kx, ky = back.width() / screen.width(), back.height() / screen.height()
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
-        p.drawPixmap(QRectF(widget.rect()), back, QRectF(at.x() * kx, at.y() * ky,
-                     widget.width() * kx, widget.height() * ky))
-        tint = QColor(10 + lift, 12 + lift, 20 + lift, 165) if dark else QColor(245, 245, 248, 185)
-        p.fillRect(widget.rect(), tint)
+    if prefs["transparency"]:
+        p.setCompositionMode(QPainter.CompositionMode_Source)
+        p.fillRect(widget.rect(), QColor(0, 0, 0, 0))
+        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+    else:
+        p.fillRect(widget.rect(), QColor(32, 32, 32) if dark else QColor(243, 243, 243))
 
 def apply_dwm_acrylic(hwnd):
     """Enable native Windows 11 GPU Acrylic blur on a popup/menu window."""
@@ -1273,7 +1186,6 @@ class EditPage(QWidget):
         self.update()
 
 class Window(QMainWindow):
-    _wall_ready = Signal(object, object)
     _dir_ready = Signal(int, object, object)
     _img_ready = Signal(int, object, object)
 
@@ -1290,7 +1202,6 @@ class Window(QMainWindow):
         self.anims = []
         self.idle = None
         self.watch = None
-        self._wall_ready.connect(self._on_wallpaper_ready)
         self._dir_ready.connect(self._on_dir_ready)
         self._img_ready.connect(self._on_img_ready)
 
@@ -1389,16 +1300,6 @@ class Window(QMainWindow):
         else:
             self.showNormal()
 
-    def request_wallpaper(self, size):
-        _load_wallpaper_async(size, lambda key, img: self._wall_ready.emit(key, img))
-
-    def _on_wallpaper_ready(self, key, img):
-        if not img.isNull():
-            _wall.clear()
-            _wall[key] = QPixmap.fromImage(img)
-            self.video.viewport().update()
-            self.settings_page.update()
-
     # ---- window frame ----
     def maximize(self):
         self.showNormal() if self.isMaximized() else self.showMaximized()
@@ -1439,8 +1340,10 @@ class Window(QMainWindow):
 
     def acrylic(self):
         dwm, hwnd = ctypes.windll.dwmapi, wintypes.HWND(int(self.winId()))
-        dark = 1 if load_prefs()["theme"] == "dark" else 0
-        for attr, value in ((20, dark), (33, 2), (34, -2), (38, 2)):
+        prefs = load_prefs()
+        dark = 1 if prefs["theme"] == "dark" else 0
+        backdrop = 2 if prefs["transparency"] else 1  # 2=DWMSBT_MAINWINDOW (True Mica), 1=None
+        for attr, value in ((20, dark), (33, 2), (34, -2), (38, backdrop)):
             v = ctypes.c_int(value)
             dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))
         margins = (ctypes.c_int * 4)(-1, -1, -1, -1)
@@ -1772,9 +1675,7 @@ class Window(QMainWindow):
         if hasattr(app.styleHints(), "setColorScheme"):
             app.styleHints().setColorScheme(Qt.ColorScheme.Dark if dark else Qt.ColorScheme.Light)
         if sys.platform == "win32" and self.isVisible():
-            v = ctypes.c_int(1 if dark else 0)
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                wintypes.HWND(int(self.winId())), 20, ctypes.byref(v), ctypes.sizeof(v))
+            self.acrylic()
         menu_text = "white" if dark else "#1b1b1b"
         menu_sep = "rgba(255,255,255,24)" if dark else "rgba(0,0,0,22)"
         menu_hover = "rgba(255,255,255,22)" if dark else "rgba(0,0,0,16)"
@@ -2027,6 +1928,17 @@ class Window(QMainWindow):
         sb_hv = "rgba(255,255,255,110)" if dark else "rgba(0,0,0,95)"
 
         class InfoDialog(QDialog):
+            def showEvent(self, e):
+                if sys.platform == "win32":
+                    dwm, hwnd = ctypes.windll.dwmapi, wintypes.HWND(int(self.winId()))
+                    backdrop = 2 if trans else 1
+                    for attr, val in ((20, 1 if dark else 0), (33, 2), (38, backdrop)):
+                        v = ctypes.c_int(val)
+                        dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))
+                    margins = (ctypes.c_int * 4)(-1, -1, -1, -1)
+                    dwm.DwmExtendFrameIntoClientArea(hwnd, margins)
+                super().showEvent(e)
+
             def paintEvent(self, e):
                 p = QPainter(self)
                 paint_mica(self, p)
