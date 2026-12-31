@@ -417,7 +417,8 @@ def outlined(widget, text, font, color, x=None):
 class Title(QLabel):
     def paintEvent(self, e):
         font = QFont("Segoe UI Variable Text"); font.setPixelSize(13)
-        outlined(self, self.text(), font, QColor("white"), 0)
+        # Leave left padding for half the 2.6px stroke so the first glyph never clips
+        outlined(self, self.text(), font, QColor("white"), 3)
 
 class CaptionButton(QPushButton):
     def __init__(self, glyph, fn, hover):
@@ -496,7 +497,54 @@ def glyph_icon(glyph, color="#ffffff"):
 ICONS = {"Open…": 0xE8E5, "Save as": 0xE792, "Print": 0xE749, "Copy": 0xE8C8, "Copy as path": 0xE71B,
          "Share": 0xE72D, "Lock screen": 0xE72E, "Background": 0xE91B, "File info": 0xE946,
          "Resize image": 0xE740, "Add or remove favorite": 0xEB51, "Show filmstrip": 0xE8A9,
-         "Open with": 0xE7AC, "Open in File Explorer": 0xEC50, "Delete": 0xE74D}
+         "Open with": 0xE7AC, "Open in File Explorer": 0xEC50, "Settings": 0xE713, "Delete": 0xE74D}
+
+_PREFS_DEFAULT = {"theme": "dark", "transparency": True}
+_prefs = None
+
+def _prefs_file():
+    return Path(os.environ.get("LOCALAPPDATA", os.environ.get("TEMP", "."))) / "Viewer" / "settings.json"
+
+def load_prefs():
+    global _prefs
+    if _prefs is None:
+        _prefs = dict(_PREFS_DEFAULT)
+        try:
+            import json
+            p = _prefs_file()
+            if p.is_file():
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    if data.get("theme") in ("dark", "light"):
+                        _prefs["theme"] = data["theme"]
+                    if isinstance(data.get("transparency"), bool):
+                        _prefs["transparency"] = data["transparency"]
+        except Exception:
+            pass
+    return _prefs
+
+def save_prefs(prefs):
+    global _prefs
+    _prefs = dict(prefs)
+    try:
+        import json
+        p = _prefs_file()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(_prefs, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+def app_version():
+    try:
+        vfile = Path(getattr(sys, "_MEIPASS", HERE)) / "version.txt"
+        if vfile.is_file():
+            import re
+            m = re.search(r"FileVersion['\"]?\s*,\s*['\"]([^'\"]+)['\"]", vfile.read_text(encoding="utf-8", errors="ignore"))
+            if m:
+                return m.group(1)
+    except Exception:
+        pass
+    return "1.0"
 
 _wall = {}
 _wall_loading = False
@@ -582,16 +630,22 @@ def wallpaper_blur(size, widget=None):
 
 def paint_mica(widget, p, lift=0):
     """Paint the part of the blurred wallpaper that lies behind this widget."""
+    prefs = load_prefs()
+    dark = prefs["theme"] == "dark"
+    base = QColor(32, 32, 32) if dark else QColor(243, 243, 243)
+    p.fillRect(widget.rect(), base)
+    if not prefs["transparency"]:
+        return
     screen = widget.screen().geometry()
     back = wallpaper_blur(screen.size(), widget)
-    p.fillRect(widget.rect(), QColor(32, 32, 32))
     if not back.isNull():
         at = widget.mapToGlobal(QPoint(0, 0)) - screen.topLeft()
         kx, ky = back.width() / screen.width(), back.height() / screen.height()
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.drawPixmap(QRectF(widget.rect()), back, QRectF(at.x() * kx, at.y() * ky,
                      widget.width() * kx, widget.height() * ky))
-        p.fillRect(widget.rect(), QColor(10 + lift, 12 + lift, 20 + lift, 165))
+        tint = QColor(10 + lift, 12 + lift, 20 + lift, 165) if dark else QColor(245, 245, 248, 185)
+        p.fillRect(widget.rect(), tint)
 
 _grain = []
 
@@ -665,45 +719,72 @@ class AcrylicMenu(QMenu):
         self._native_acrylic = False
 
     def showEvent(self, e):
-        self._native_acrylic = apply_dwm_acrylic(self.winId())
+        prefs = load_prefs()
+        self._native_acrylic = prefs["transparency"] and apply_dwm_acrylic(self.winId())
         super().showEvent(e)
 
     def paintEvent(self, e):
+        prefs = load_prefs()
+        dark = prefs["theme"] == "dark"
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        border = QColor(255, 255, 255, 36) if dark else QColor(0, 0, 0, 28)
         if self._native_acrylic:
             # Clear Qt buffer to transparent so Windows' live GPU Acrylic blur shows through directly
             p.setCompositionMode(QPainter.CompositionMode_Source)
             p.fillRect(self.rect(), QColor(0, 0, 0, 0))
             p.setCompositionMode(QPainter.CompositionMode_SourceOver)
             path = QPainterPath(); path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
-            p.setPen(QColor(255, 255, 255, 36)); p.drawPath(path); p.end()
+            p.setPen(border); p.drawPath(path); p.end()
         else:
             path = QPainterPath(); path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
             p.setClipPath(path)
-            p.fillRect(self.rect(), QColor(34, 34, 38, 225))
-            p.setPen(QColor(255, 255, 255, 38)); p.drawPath(path); p.end()
+            p.fillRect(self.rect(), QColor(34, 34, 38, 245) if dark else QColor(249, 249, 249, 245))
+            p.setPen(border); p.drawPath(path); p.end()
         super().paintEvent(e)
 
 class Pill(QLabel):
-    """Toast with a blurred copy of the picture behind it."""
+    """Floating outlined text toast (no background container) so it reads on any image."""
     def __init__(self, view):
         super().__init__(view, objectName="toast")
         self.view = view
+        self._glyph = ""
+        self._label = ""
 
-    def snapshot(self):
-        area = self.geometry().translated(-self.view.viewport().pos())
-        self.back = blurred(self.view.viewport().grab(area))
+    def set_toast(self, glyph, text):
+        self._glyph = glyph
+        self._label = text
+        gf = QFont("Segoe Fluent Icons"); gf.setPixelSize(14)
+        tf = QFont("Segoe UI Variable Text"); tf.setPixelSize(14); tf.setWeight(QFont.DemiBold)
+        gm = QFontMetricsF(gf)
+        tm = QFontMetricsF(tf)
+        gap = 8
+        w = int(gm.horizontalAdvance(glyph) + gap + tm.horizontalAdvance(text) + 16)
+        h = int(max(gm.height(), tm.height()) + 12)
+        self.setFixedSize(w, h)
         self.update()
 
     def paintEvent(self, e):
+        if not self._label:
+            return
         p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        path = QPainterPath(); path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
-        p.setClipPath(path)
-        paint_acrylic(self, p, getattr(self, "back", QPixmap()))
-        p.setPen(QColor(255, 255, 255, 42)); p.drawPath(path); p.end()
-        super().paintEvent(e)
+        p.setRenderHint(QPainter.Antialiasing)
+        gf = QFont("Segoe Fluent Icons"); gf.setPixelSize(14)
+        tf = QFont("Segoe UI Variable Text"); tf.setPixelSize(14); tf.setWeight(QFont.DemiBold)
+        gm = QFontMetricsF(gf)
+        tm = QFontMetricsF(tf)
+        gap = 8
+        gw = gm.horizontalAdvance(self._glyph)
+        tw = tm.horizontalAdvance(self._label)
+        start_x = (self.width() - (gw + gap + tw)) / 2
+        g_y = (self.height() + gm.ascent() - gm.descent()) / 2
+        t_y = (self.height() + tm.ascent() - tm.descent()) / 2
+        path = QPainterPath()
+        path.addText(start_x, g_y, gf, self._glyph)
+        path.addText(start_x + gw + gap, t_y, tf, self._label)
+        p.strokePath(path, QPen(QColor(0, 0, 0, 220), 2.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.fillPath(path, QColor("white"))
+        p.end()
 
 class Window(QMainWindow):
     _wall_ready = Signal(object, object)
@@ -777,7 +858,10 @@ class Window(QMainWindow):
         self.video.viewport().setMouseTracking(True)
         self.edge_cursor = False
         self.open_button = QPushButton("Open image", self.video, clicked=self.pick, objectName="open")
+        self.settings_button = QPushButton("Open settings", self.video, clicked=self.open_settings, objectName="open")
         self.open_button.setVisible(not path)
+        self.settings_button.setVisible(not path)
+        self.apply_theme()
         if path:
             self.open(Path(path).resolve(), launched=True)
         QTimer.singleShot(0, self._init_deferred)
@@ -1025,8 +1109,10 @@ class Window(QMainWindow):
         if not self.path:
             self.video.m.command("stop"); self.video.m.still.setPixmap(QPixmap())
             self.open_button.setVisible(True)
+            self.settings_button.setVisible(True)
             return
         self.open_button.setVisible(False)
+        self.settings_button.setVisible(False)
         self.a = self.b = None
         self.video.reset()
         path = self.path
@@ -1097,6 +1183,7 @@ class Window(QMainWindow):
         self.max_button.setText(RESTORE if self.isMaximized() else MAX)
         text = f"{self.i + 1}/{len(self.files)}" if self.files else ""
         self.open_button.setVisible(not self.files)
+        self.settings_button.setVisible(not self.files)
         if moving and t is not None:
             if not self.seek.isSliderDown():
                 self.seek.setValue(int(t / d * 1000))
@@ -1128,13 +1215,11 @@ class Window(QMainWindow):
 
     def toast(self, glyph, text):
         self._init_deferred()
-        self.pill.setText(f"<span style=\"font-family:'Segoe Fluent Icons'\">{glyph}</span>&nbsp;&nbsp;{text}")
-        self.pill.adjustSize()
+        self.pill.set_toast(glyph, text)
         self.place_pill()
         if self.pill.isHidden():
             self.pill.graphicsEffect().setOpacity(0)
             self.pill.show()
-        self.pill.snapshot()
         self.fade_to(1); self.pill_timer.start()
 
     def fade_to(self, value):
@@ -1144,7 +1229,12 @@ class Window(QMainWindow):
 
     def place(self):
         w, h = self.video.width(), self.video.height()
-        self.open_button.move((w - self.open_button.sizeHint().width()) // 2, h // 2)
+        ow, oh = self.open_button.sizeHint().width(), self.open_button.sizeHint().height()
+        sw = self.settings_button.sizeHint().width()
+        total_h = oh + 10 + self.settings_button.sizeHint().height()
+        top_y = (h - total_h) // 2
+        self.open_button.move((w - ow) // 2, top_y)
+        self.settings_button.move((w - sw) // 2, top_y + oh + 10)
         self.top.setGeometry(0, 0 if self.shown else -52, w, 52)
         if self.bar is not None:
             self.bar.setVisible(self.video_mode)
@@ -1214,14 +1304,185 @@ class Window(QMainWindow):
         self.menu.addSeparator()
         add(self.menu, "Open with", open_with)
         add(self.menu, "Open in File Explorer", open_explorer)
+        add(self.menu, "Settings", self.open_settings)
         self.menu.addSeparator()
         add(self.menu, "Delete", self.delete)
 
     def contextMenuEvent(self, e):
         self._ensure_menu().popup(e.globalPos())
 
+    def apply_theme(self):
+        prefs = load_prefs()
+        dark = prefs["theme"] == "dark"
+        app = QApplication.instance()
+        if hasattr(app.styleHints(), "setColorScheme"):
+            app.styleHints().setColorScheme(Qt.ColorScheme.Dark if dark else Qt.ColorScheme.Light)
+        menu_text = "white" if dark else "#1b1b1b"
+        menu_sep = "rgba(255,255,255,24)" if dark else "rgba(0,0,0,22)"
+        menu_hover = "rgba(255,255,255,22)" if dark else "rgba(0,0,0,16)"
+        menu_dis = "rgba(255,255,255,110)" if dark else "rgba(0,0,0,90)"
+        btn_bg = "#2c2c2c" if dark else "#ffffff"
+        btn_fg = "white" if dark else "#1b1b1b"
+        btn_bd = "#454545" if dark else "#d1d1d1"
+        btn_hv = "#383838" if dark else "#f2f2f2"
+        dlg_bg = "#202020" if dark else "#f3f3f3"
+        self.setStyleSheet(f"""
+          QMainWindow,QGraphicsView{{background:transparent;border:0}}
+          *{{font-family:"Segoe UI Variable Text","Segoe UI"}}
+          #toast{{background:transparent;color:white;border:0;font-size:13px}}
+          #open{{background:{btn_bg};color:{btn_fg};border:1px solid {btn_bd};border-radius:8px;padding:8px 16px;font-size:13px}}
+          #open:hover{{background:{btn_hv};color:{btn_fg}}}
+          QDialog{{background:{dlg_bg}}} QDialog QLabel{{color:{btn_fg};font-size:13px}}
+          QDialog QPushButton,QDialog QSpinBox,QDialog QComboBox{{background:{btn_bg};color:{btn_fg};border:1px solid {btn_bd};border-radius:4px;padding:6px 14px;font-size:13px}}
+          QDialog QPushButton:hover,QDialog QComboBox:hover{{background:{btn_hv}}} QDialog QPushButton:default{{border-color:#4cc2ff}}
+          QPushButton#win,QPushButton#close{{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-size:10px;color:white;border:0;padding:0;background:transparent}}
+          QPushButton#win:hover{{color:#4cc2ff;background:transparent}}
+          QPushButton#close:hover{{color:#ff4d57;background:transparent}}
+          #top QLabel{{font-size:12px}}
+          #bar{{background:rgba(0,0,0,170)}} #bar QLabel,#top QLabel{{color:white}}
+          #top{{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(0,0,0,170),stop:1 rgba(0,0,0,0))}}
+          QPushButton#icon{{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-size:14px;padding:8px 14px}}
+          QPushButton{{color:white;background:none;border:0;padding:6px 10px;font-size:15px}}
+          QPushButton:hover{{color:#4cc2ff}}
+          QSlider::groove:horizontal{{height:3px;background:#666}}
+          QSlider::sub-page:horizontal{{background:#4cc2ff}}
+          QSlider::handle:horizontal{{width:12px;margin:-5px 0;border-radius:6px;background:white}}
+          QMenu{{background:transparent;color:{menu_text};padding:4px;border:0}}
+          QMenu::separator{{height:1px;background:{menu_sep};margin:4px 8px}}
+          QMenu::item{{padding:8px 24px 8px 10px;margin:1px 2px;border-radius:4px;background:transparent}}
+          QMenu::icon{{padding-left:10px}} QMenu::item:selected{{background:{menu_hover}}}
+          QMenu::item:disabled{{color:{menu_dis}}}""")
+        if self.menu is not None:
+            self.menu = None
+        self.video.viewport().update()
+
+    def open_settings(self):
+        from PySide6.QtWidgets import QComboBox, QDialog
+        prefs = load_prefs()
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Settings")
+        dlg.resize(560, 420)
+        dark = prefs["theme"] == "dark"
+
+        def card_style(is_dark):
+            bg = "#2b2b2b" if is_dark else "#ffffff"
+            bd = "#383838" if is_dark else "#e5e5e5"
+            fg = "#ffffff" if is_dark else "#1b1b1b"
+            sub = "#b5b5b5" if is_dark else "#5f5f5f"
+            acc = "#4cc2ff" if is_dark else "#0067c0"
+            return bg, bd, fg, sub, acc
+
+        def make_card(glyph, title, subtitle, control):
+            c = QFrame(dlg)
+            c.setObjectName("card")
+            ly = QHBoxLayout(c)
+            ly.setContentsMargins(16, 14, 16, 14)
+            ly.setSpacing(14)
+            ic = QLabel(glyph)
+            ic.setObjectName("card_icon")
+            ic.setFixedWidth(24)
+            ic.setAlignment(Qt.AlignCenter)
+            ly.addWidget(ic)
+            txt = QVBoxLayout()
+            txt.setSpacing(2)
+            t = QLabel(title); t.setObjectName("card_title")
+            s = QLabel(subtitle); s.setObjectName("card_sub")
+            s.setWordWrap(True)
+            txt.addWidget(t); txt.addWidget(s)
+            ly.addLayout(txt, 1)
+            if control is not None:
+                ly.addWidget(control)
+            return c
+
+        root = QVBoxLayout(dlg)
+        root.setContentsMargins(24, 22, 24, 22)
+        root.setSpacing(12)
+
+        header = QLabel("\uE713  Settings")
+        header.setObjectName("header")
+        root.addWidget(header)
+
+        sec1 = QLabel("Personalization"); sec1.setObjectName("sec")
+        root.addWidget(sec1)
+
+        theme_box = QComboBox()
+        theme_box.addItems(["Dark", "Light"])
+        theme_box.setCurrentText("Dark" if dark else "Light")
+        theme_box.setFixedWidth(110)
+
+        trans_btn = QPushButton("On" if prefs["transparency"] else "Off")
+        trans_btn.setCheckable(True)
+        trans_btn.setChecked(prefs["transparency"])
+        trans_btn.setObjectName("toggle")
+        trans_btn.setFixedWidth(74)
+
+        root.addWidget(make_card("\uE790", "Theme", "Choose light or dark mode for the viewer", theme_box))
+        root.addWidget(make_card("\uE706", "Transparency", "Enable Mica backdrop and Acrylic menus", trans_btn))
+
+        sec2 = QLabel("About"); sec2.setObjectName("sec")
+        root.addWidget(sec2)
+
+        about = QFrame(dlg)
+        about.setObjectName("card")
+        aly = QVBoxLayout(about)
+        aly.setContentsMargins(16, 14, 16, 14)
+        aly.setSpacing(6)
+        top_row = QHBoxLayout()
+        app_lbl = QLabel("Viewer"); app_lbl.setObjectName("card_title")
+        ver_lbl = QLabel(f"Version {app_version()}"); ver_lbl.setObjectName("card_sub")
+        top_row.addWidget(app_lbl, 1); top_row.addWidget(ver_lbl)
+        aly.addLayout(top_row)
+        creator = QLabel("Created by vuieee"); creator.setObjectName("card_sub")
+        aly.addWidget(creator)
+        gh = QLabel()
+        gh.setOpenExternalLinks(True)
+        gh.setObjectName("links")
+        aly.addWidget(gh)
+        root.addWidget(about)
+        root.addStretch(1)
+
+        def restyle():
+            is_dark = prefs["theme"] == "dark"
+            bg, bd, fg, sub, acc = card_style(is_dark)
+            dlg_bg = "#202020" if is_dark else "#f3f3f3"
+            t_on = prefs["transparency"]
+            dlg.setStyleSheet(f"""
+              QDialog{{background:{dlg_bg}}}
+              QLabel#header{{font-family:"Segoe Fluent Icons","Segoe UI Variable Display","Segoe UI";font-size:20px;font-weight:600;color:{fg};padding-bottom:6px}}
+              QLabel#sec{{font-size:13px;font-weight:600;color:{fg};padding-top:6px}}
+              QFrame#card{{background:{bg};border:1px solid {bd};border-radius:8px}}
+              QLabel#card_icon{{font-family:"Segoe Fluent Icons";font-size:16px;color:{fg};background:transparent}}
+              QLabel#card_title{{font-size:13px;font-weight:600;color:{fg};background:transparent}}
+              QLabel#card_sub{{font-size:12px;color:{sub};background:transparent}}
+              QLabel#links a{{color:{acc};text-decoration:none}}
+              QPushButton#toggle{{background:{acc if t_on else bg};color:{"#000000" if (t_on and is_dark) else ("#ffffff" if t_on else fg)};border:1px solid {acc if t_on else bd};border-radius:14px;padding:4px 12px;font-size:12px;font-weight:600}}
+            """)
+            gh.setText(
+                f'<a style="color:{acc};text-decoration:none" href="https://github.com/vuieee/image-viewer">GitHub repository</a>'
+                f'<span style="color:{sub}"> &nbsp;&middot;&nbsp; </span>'
+                f'<a style="color:{acc};text-decoration:none" href="https://github.com/vuieee/image-viewer/issues">Report an issue</a>'
+            )
+
+        def on_theme(text):
+            prefs["theme"] = text.lower()
+            save_prefs(prefs)
+            self.apply_theme()
+            restyle()
+
+        def on_trans(checked):
+            prefs["transparency"] = bool(checked)
+            trans_btn.setText("On" if checked else "Off")
+            save_prefs(prefs)
+            self.apply_theme()
+            restyle()
+
+        theme_box.currentTextChanged.connect(on_theme)
+        trans_btn.toggled.connect(on_trans)
+        restyle()
+        dlg.exec()
+
     def run(self, fn, name):
-        if not self.path and name != "Open…":
+        if not self.path and name not in ("Open…", "Settings"):
             return
         try:
             fn()
