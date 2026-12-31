@@ -8,6 +8,7 @@
         UseLayoutRounding="True"
         Width="1120" Height="700"
         MinWidth="320" MinHeight="200"
+        WindowStartupLocation="CenterScreen"
         Background="Transparent"
         WindowStyle="SingleBorderWindow"
         ResizeMode="CanResize"

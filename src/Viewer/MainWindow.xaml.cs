@@ -117,6 +117,12 @@ public partial class MainWindow : Window
             if (HwndSource.FromHwnd(hwnd) is { } src)
                 src.AddHook(WndProc);
         };
+        // Re-apply Mica once the HWND is visible/rendered (DWM ignores backdrop calls before first show on some launches)
+        ContentRendered += (_, _) =>
+        {
+            if (AppPrefs.Current.Transparency)
+                NativeMethods.ApplyMica(this, AppPrefs.Current.Theme == "dark", true);
+        };
         ApplyTheme(includeNativeMica: false);
 
         VersionText.Text = $"Version {MediaHelper.AppVersion}";
@@ -1468,6 +1474,12 @@ public partial class MainWindow : Window
     // ---- Settings Page ----
     private void OpenSettings_Click(object sender, RoutedEventArgs e)
     {
+        bool dark = AppPrefs.Current.Theme == "dark";
+        bool trans = AppPrefs.Current.Transparency;
+        RootGrid.Background = trans
+            ? Brushes.Transparent
+            : new SolidColorBrush(dark ? Color.FromRgb(32, 32, 32) : Color.FromRgb(243, 243, 243));
+        if (trans) NativeMethods.ApplyMica(this, dark, true);
         FadeInPage(SettingsPage, ViewerPage, EditPage);
         UpdateTitleMeta();
         SetChromeVisible(true);
