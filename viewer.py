@@ -81,7 +81,7 @@ class Prefetch:
     def _get_pool(self):
         if self.pool is None:
             from concurrent.futures import ThreadPoolExecutor
-            self.pool = ThreadPoolExecutor(max_workers=1)
+            self.pool = ThreadPoolExecutor(max_workers=2)
         return self.pool
 
     def key(self, path):
@@ -307,8 +307,8 @@ class Canvas(QGraphicsView):
         pos = e.position()
         offset = pos - QPointF(self.viewport().width() / 2, self.viewport().height() / 2)
         self.anchor = (self.mapToScene(pos.toPoint()), offset)
-        new = max(-2.0, min(5.0, self.tz + e.angleDelta().y() / 480))
-        if self.tz * new < 0 or abs(new) < .1:
+        new = max(0.0, min(5.0, self.tz + e.angleDelta().y() / 480))
+        if abs(new) < .1:
             new = 0.0
         self.tz = new
         if not self.timer.isActive():
@@ -954,12 +954,22 @@ class SettingsPage(QWidget):
         )
         self.update()
 
+class FitStack(QStackedWidget):
+    """Stacked widget whose size hints follow only the active page."""
+    def sizeHint(self):
+        w = self.currentWidget()
+        return w.sizeHint() if w else super().sizeHint()
+
+    def minimumSizeHint(self):
+        w = self.currentWidget()
+        return w.minimumSizeHint() if w else QSize(0, 0)
+
 class CropPreview(QWidget):
     """Live preview canvas with crisp white L-shaped corner crop brackets."""
     def __init__(self, parent=None):
         super().__init__(parent)
         self._pix = None
-        self.setMinimumHeight(240)
+        self.setMinimumHeight(0)
 
     def set_pixmap(self, pix):
         self._pix = pix
@@ -1026,16 +1036,11 @@ class EditPage(QWidget):
         root.setContentsMargins(0, 36, 0, 0)
         root.setSpacing(0)
 
-        # Top toolbar: Crop (active underline) | Save copy / Cancel
+        # Top toolbar: Save copy / Cancel on the right
         top = QFrame(self); top.setObjectName("edit_top")
         tly = QHBoxLayout(top)
         tly.setContentsMargins(20, 10, 20, 10)
         tly.setSpacing(10)
-
-        tly.addStretch(1)
-        tab = QLabel("\uE7A8  Crop")
-        tab.setObjectName("edit_tab")
-        tly.addWidget(tab)
         tly.addStretch(1)
 
         self.save_btn = QPushButton("Save copy")
@@ -1275,7 +1280,7 @@ class Window(QMainWindow):
         self._dir_ready.connect(self._on_dir_ready)
         self._img_ready.connect(self._on_img_ready)
 
-        self.stack = QStackedWidget(self)
+        self.stack = FitStack(self)
         self.setCentralWidget(self.stack)
 
         self.video = Canvas(self)
@@ -1683,6 +1688,8 @@ class Window(QMainWindow):
         name = self.path.name if self.path else "Viewer"
         self.title.setText(name)
         self.setWindowTitle(name)
+        self.fit_window()
+        self.video.reset()
         self.place()
 
     def close_edit(self):
@@ -1690,6 +1697,8 @@ class Window(QMainWindow):
         name = self.path.name if self.path else "Viewer"
         self.title.setText(name)
         self.setWindowTitle(name)
+        self.fit_window()
+        self.video.reset()
         self.place()
 
     def _on_edit_saved(self, out_path):
@@ -1871,10 +1880,194 @@ class Window(QMainWindow):
         return f"{m.width} × {m.height}"
 
     def file_info(self):
-        s = self.path.stat()
-        QMessageBox.information(self, "File info",
-            f"{self.path}\n{self.real_size()}\n{s.st_size / 1048576:.2f} MB\n"
-            f"Modified {QDateTime.fromSecsSinceEpoch(int(s.st_mtime)).toString('yyyy-MM-dd HH:mm')}")
+        import math
+        from PySide6.QtWidgets import QDialog, QFormLayout, QScrollArea
+        path = self.path
+        s = path.stat()
+        m = self.video.m
+        w = m.real.width() if (m.movie is None and m.real.isValid()) else m.width
+        h = m.real.height() if (m.movie is None and m.real.isValid()) else m.height
+
+        # File rows
+        if s.st_size >= 1048576:
+            size_str = f"{s.st_size / 1048576:.2f} MB ({s.st_size:,} bytes)"
+        else:
+            size_str = f"{s.st_size / 1024:.1f} KB ({s.st_size:,} bytes)"
+        ext = path.suffix.lower().lstrip(".").upper() or "Unknown"
+        file_rows = [
+            ("Name", path.name),
+            ("Type", f"{ext} image"),
+            ("Location", str(path.parent)),
+            ("Size", size_str),
+            ("Created", QDateTime.fromSecsSinceEpoch(int(s.st_ctime)).toString("yyyy-MM-dd  HH:mm:ss")),
+            ("Modified", QDateTime.fromSecsSinceEpoch(int(s.st_mtime)).toString("yyyy-MM-dd  HH:mm:ss")),
+            ("Accessed", QDateTime.fromSecsSinceEpoch(int(s.st_atime)).toString("yyyy-MM-dd  HH:mm:ss")),
+        ]
+
+        # Image rows
+        img_rows = []
+        if w > 0 and h > 0:
+            g = math.gcd(w, h)
+            mp = (w * h) / 1_000_000
+            img_rows.append(("Dimensions", f"{w} × {h} px"))
+            img_rows.append(("Megapixels", f"{mp:.2f} MP"))
+            img_rows.append(("Aspect ratio", f"{w // g}:{h // g}"))
+        if m.movie is not None and m.movie.frameCount() > 1:
+            img_rows.append(("Frames", str(m.movie.frameCount())))
+
+        # Extended metadata & EXIF via Pillow (lazy-loaded)
+        exif_rows = []
+        try:
+            Image, _ = pil()
+            from PIL import ExifTags
+            with Image.open(path) as im:
+                if im.format and im.format.upper() != ext:
+                    file_rows[1] = ("Type", f"{im.format} ({ext})")
+                img_rows.append(("Color mode", im.mode))
+                dpi = im.info.get("dpi")
+                if dpi and isinstance(dpi, tuple) and len(dpi) >= 2:
+                    try:
+                        img_rows.append(("DPI", f"{round(float(dpi[0]))} × {round(float(dpi[1]))}"))
+                    except Exception:
+                        pass
+                raw_exif = im.getexif()
+                if raw_exif:
+                    tag_map = {v: k for k, v in ExifTags.TAGS.items()}
+                    def get_tag(name, src=raw_exif):
+                        tid = tag_map.get(name)
+                        return src.get(tid) if tid is not None else None
+                    # Also pull SubIFD (Exif offset)
+                    sub_exif = {}
+                    try:
+                        sub_exif = raw_exif.get_ifd(0x8769) or {}
+                    except Exception:
+                        pass
+                    def get_sub(name):
+                        tid = tag_map.get(name)
+                        return sub_exif.get(tid) if tid is not None else None
+                    make = str(get_tag("Make") or "").strip()
+                    model = str(get_tag("Model") or "").strip()
+                    if make or model:
+                        cam = model if (make and model.lower().startswith(make.lower())) else f"{make} {model}".strip()
+                        exif_rows.append(("Camera", cam))
+                    lens = get_sub("LensModel")
+                    if lens:
+                        exif_rows.append(("Lens", str(lens).strip()))
+                    dt = get_sub("DateTimeOriginal") or get_tag("DateTime")
+                    if dt:
+                        exif_rows.append(("Date taken", str(dt).strip()))
+                    exp = get_sub("ExposureTime")
+                    if exp:
+                        try:
+                            val = float(exp)
+                            exif_rows.append(("Exposure", f"1/{round(1/val)} s" if 0 < val < 1 else f"{val:.2f} s"))
+                        except Exception:
+                            exif_rows.append(("Exposure", str(exp)))
+                    fnum = get_sub("FNumber")
+                    if fnum:
+                        try:
+                            exif_rows.append(("Aperture", f"f/{float(fnum):.1f}"))
+                        except Exception:
+                            exif_rows.append(("Aperture", f"f/{fnum}"))
+                    iso = get_sub("ISOSpeedRatings") or get_sub("PhotographicSensitivity")
+                    if iso:
+                        exif_rows.append(("ISO", str(iso)))
+                    fl = get_sub("FocalLength")
+                    if fl:
+                        try:
+                            exif_rows.append(("Focal length", f"{float(fl):.1f} mm"))
+                        except Exception:
+                            exif_rows.append(("Focal length", f"{fl} mm"))
+                    flash = get_sub("Flash")
+                    if flash is not None:
+                        try:
+                            exif_rows.append(("Flash", "Fired" if (int(flash) & 1) else "Did not fire"))
+                        except Exception:
+                            pass
+                    sw = get_tag("Software")
+                    if sw:
+                        exif_rows.append(("Software", str(sw).strip()))
+                    # GPS info if present
+                    try:
+                        gps = raw_exif.get_ifd(0x8825) or {}
+                        if 2 in gps and 4 in gps:
+                            def dms(vals, ref):
+                                d = float(vals[0]) + float(vals[1]) / 60 + float(vals[2]) / 3600
+                                return -d if ref in ("S", "W") else d
+                            lat = dms(gps[2], gps.get(1, "N"))
+                            lon = dms(gps[4], gps.get(3, "E"))
+                            exif_rows.append(("GPS", f"{lat:.5f}, {lon:.5f}"))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+        dark = load_prefs()["theme"] == "dark"
+        dlg_bg = "#202020" if dark else "#f3f3f3"
+        card_bg = "#2b2b2b" if dark else "#ffffff"
+        bd = "rgba(255,255,255,18)" if dark else "rgba(0,0,0,18)"
+        fg = "#ffffff" if dark else "#1b1b1b"
+        sub = "#a8a8a8" if dark else "#5f5f5f"
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("File info")
+        dlg.resize(460, 520 if exif_rows else 400)
+        dlg.setStyleSheet(f"""
+          QDialog{{background:{dlg_bg}}}
+          QScrollArea{{background:transparent;border:0}}
+          QWidget#info_inner{{background:transparent}}
+          QFrame#info_card{{background:{card_bg};border:1px solid {bd};border-radius:8px}}
+          QLabel#info_sec{{font-size:12px;font-weight:600;color:{fg};padding-top:6px}}
+          QLabel#info_k{{font-size:12px;color:{sub};background:transparent}}
+          QLabel#info_v{{font-size:12px;color:{fg};background:transparent}}
+          QPushButton{{background:{card_bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:6px 20px;font-size:13px}}
+          QPushButton:hover{{border-color:{"#4cc2ff" if dark else "#0067c0"}}}
+        """)
+
+        outer = QVBoxLayout(dlg)
+        outer.setContentsMargins(18, 16, 18, 16)
+        outer.setSpacing(10)
+
+        scroll = QScrollArea(dlg)
+        scroll.setWidgetResizable(True)
+        inner = QWidget(); inner.setObjectName("info_inner")
+        ily = QVBoxLayout(inner)
+        ily.setContentsMargins(0, 0, 4, 0)
+        ily.setSpacing(8)
+
+        def add_section(title, rows):
+            if not rows:
+                return
+            sec = QLabel(title); sec.setObjectName("info_sec")
+            ily.addWidget(sec)
+            card = QFrame(); card.setObjectName("info_card")
+            form = QFormLayout(card)
+            form.setContentsMargins(14, 12, 14, 12)
+            form.setHorizontalSpacing(16)
+            form.setVerticalSpacing(7)
+            form.setLabelAlignment(Qt.AlignLeft | Qt.AlignTop)
+            for k, v in rows:
+                kl = QLabel(k); kl.setObjectName("info_k")
+                vl = QLabel(str(v)); vl.setObjectName("info_v")
+                vl.setWordWrap(True)
+                vl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                form.addRow(kl, vl)
+            ily.addWidget(card)
+
+        add_section("File", file_rows)
+        add_section("Image", img_rows)
+        add_section("Camera & EXIF", exif_rows)
+        ily.addStretch(1)
+        scroll.setWidget(inner)
+        outer.addWidget(scroll, 1)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        ok_btn = QPushButton("Close"); ok_btn.setDefault(True)
+        ok_btn.clicked.connect(dlg.accept)
+        btn_row.addWidget(ok_btn)
+        outer.addLayout(btn_row)
+        dlg.exec()
 
     def edit_image(self):
         """Open the in-window Edit page (no floating dialog)."""
