@@ -117,11 +117,15 @@ public partial class MainWindow : Window
             if (HwndSource.FromHwnd(hwnd) is { } src)
                 src.AddHook(WndProc);
         };
-        // Re-apply Mica once the HWND is visible/rendered (DWM ignores backdrop calls before first show on some launches)
+        // WindowChrome (GlassFrameThickness=0) resets DWM frame margins after SourceInitialized,
+        // and Win11 DWM treats setting backdrop 2 -> 2 as a no-op. Cycle 1 -> 2 once rendered.
         ContentRendered += (_, _) =>
         {
+            NativeMethods.InitWindowFrame(this);
             if (AppPrefs.Current.Transparency)
-                NativeMethods.ApplyMica(this, AppPrefs.Current.Theme == "dark", true);
+                NativeMethods.CycleMica(this, AppPrefs.Current.Theme == "dark");
+            else
+                NativeMethods.ApplyMica(this, AppPrefs.Current.Theme == "dark", false);
         };
         ApplyTheme(includeNativeMica: false);
 
