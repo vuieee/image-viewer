@@ -642,6 +642,68 @@ class Pill(QLabel):
         p.fillPath(tpath, QColor("white"))
         p.end()
 
+class FluentCheckBox(QWidget):
+    """Windows 11 style rounded checkbox with crisp vector checkmark."""
+    toggled = Signal(bool)
+
+    def __init__(self, text="", checked=False, parent=None):
+        super().__init__(parent)
+        self._text = text
+        self._checked = bool(checked)
+        self._dark = True
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(24)
+
+    def isChecked(self):
+        return self._checked
+
+    def setChecked(self, val):
+        val = bool(val)
+        if val != self._checked:
+            self._checked = val
+            self.update()
+
+    def setDark(self, dark):
+        self._dark = bool(dark)
+        self.update()
+
+    def sizeHint(self):
+        f = QFont("Segoe UI Variable Text"); f.setPixelSize(12)
+        tw = QFontMetricsF(f).horizontalAdvance(self._text)
+        return QSize(int(18 + 8 + tw + 4), 24)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self._checked = not self._checked
+            self.update()
+            self.toggled.emit(self._checked)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        box = QRectF(1, (self.height() - 16) / 2, 16, 16)
+        acc = QColor("#4cc2ff") if self._dark else QColor("#0067c0")
+        fg = QColor("#ffffff") if self._dark else QColor("#1b1b1b")
+        sub = QColor("#a0a0a0") if self._dark else QColor("#666666")
+        if self._checked:
+            p.setPen(Qt.NoPen)
+            p.setBrush(acc)
+            p.drawRoundedRect(box, 4, 4)
+            chk = QColor("#000000") if self._dark else QColor("#ffffff")
+            p.setPen(QPen(chk, 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawLine(QPointF(box.left() + 3.8, box.top() + 8.3), QPointF(box.left() + 6.8, box.top() + 11.4))
+            p.drawLine(QPointF(box.left() + 6.8, box.top() + 11.4), QPointF(box.left() + 12.2, box.top() + 5.0))
+        else:
+            p.setPen(QPen(acc if self.underMouse() else sub, 1.4))
+            p.setBrush(QColor(255, 255, 255, 16) if (self._dark and self.underMouse()) else Qt.transparent)
+            p.drawRoundedRect(box, 4, 4)
+        f = QFont("Segoe UI Variable Text"); f.setPixelSize(12)
+        p.setFont(f); p.setPen(fg)
+        m = QFontMetricsF(f)
+        ty = (self.height() + m.ascent() - m.descent()) / 2
+        p.drawText(QPointF(box.right() + 8, ty), self._text)
+        p.end()
+
 class ToggleSwitch(QWidget):
     """Fluent Windows 11 pill toggle switch with smooth rounded track and thumb."""
     toggled = Signal(bool)
@@ -830,12 +892,14 @@ class SettingsPage(QWidget):
     def restyle(self):
         prefs = load_prefs()
         dark = prefs["theme"] == "dark"
-        bg = "rgba(43,43,43,210)" if dark else "rgba(255,255,255,220)"
-        bd = "rgba(255,255,255,18)" if dark else "rgba(0,0,0,18)"
+        trans = prefs["transparency"]
+        bg = ("rgba(255,255,255,14)" if trans else "#2b2b2b") if dark else ("rgba(255,255,255,165)" if trans else "#ffffff")
+        bd = "rgba(255,255,255,14)" if dark else "rgba(0,0,0,12)"
         fg = "#ffffff" if dark else "#1b1b1b"
         sub = "#b5b5b5" if dark else "#5f5f5f"
         acc = "#4cc2ff" if dark else "#0067c0"
-        pop_bg = "#2b2b2b" if dark else "#ffffff"
+        pop_bg = "rgba(255,255,255,16)" if (dark and trans) else ("#2b2b2b" if dark else "#ffffff")
+        pop_list_bg = "#2b2b2b" if dark else "#ffffff"
         hv_bg = "rgba(255,255,255,20)" if dark else "rgba(0,0,0,12)"
         self.trans_sw.setDark(dark)
         self.theme_box.blockSignals(True)
@@ -856,7 +920,7 @@ class SettingsPage(QWidget):
           QComboBox{{background:{pop_bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:4px 10px;font-size:13px}}
           QComboBox:hover{{border-color:{acc}}}
           QComboBox::drop-down{{border:0;width:22px}}
-          QComboBox QAbstractItemView{{background:{pop_bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:4px;outline:0}}
+          QComboBox QAbstractItemView{{background:{pop_list_bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:4px;outline:0}}
           QComboBox QAbstractItemView::item{{padding:6px 10px;border-radius:4px}}
           QComboBox QAbstractItemView::item:selected{{background:{hv_bg};color:{fg}}}
         """)
@@ -1155,7 +1219,7 @@ class EditPage(QWidget):
         self.h_spin.setButtonSymbols(QSpinBox.NoButtons)
         self.h_spin.setAlignment(Qt.AlignCenter)
         row2.addWidget(self.h_spin)
-        self.lock_box = QCheckBox("Lock ratio"); self.lock_box.setChecked(True)
+        self.lock_box = FluentCheckBox("Lock ratio", checked=True)
         row2.addWidget(self.lock_box)
         row2.addStretch(1)
         bly.addLayout(row2)
@@ -1311,6 +1375,10 @@ class EditPage(QWidget):
         self.rr_btn.setIcon(edit_tool_icon("rr", fg))
         self.fh_btn.setIcon(edit_tool_icon("fh", fg))
         self.fv_btn.setIcon(edit_tool_icon("fv", fg))
+        self.lock_box.setDark(dark)
+        trans = load_prefs()["transparency"]
+        ctrl_bg = ("rgba(255,255,255,14)" if trans else "#2b2b2b") if dark else ("rgba(255,255,255,175)" if trans else "#ffffff")
+        list_bg = "#2b2b2b" if dark else "#ffffff"
         self.setStyleSheet(f"""
           QFrame#edit_top,QFrame#edit_bot{{background:transparent;border:0}}
           QLabel{{color:{fg};font-size:12px;font-weight:400;background:transparent}}
@@ -1319,21 +1387,17 @@ class EditPage(QWidget):
           QPushButton#edit_icon:hover{{background:{hv}}}
           QPushButton#edit_ghost{{color:{sub};background:transparent;border:1px solid {bd};padding:5px 12px;border-radius:6px;font-size:12px;font-weight:400}}
           QPushButton#edit_ghost:hover{{background:{hv};color:{fg}}}
-          QPushButton#edit_btn{{color:{fg};background:{bg};border:1px solid {bd};border-radius:6px;padding:6px 16px;font-size:13px;font-weight:400}}
+          QPushButton#edit_btn{{color:{fg};background:{ctrl_bg};border:1px solid {bd};border-radius:6px;padding:6px 16px;font-size:13px;font-weight:400}}
           QPushButton#edit_btn:hover{{background:{hv}}}
           QPushButton#edit_primary{{color:{acc_fg};background:{acc};border:0;border-radius:6px;padding:6px 16px;font-size:13px;font-weight:500}}
-          QComboBox,QSpinBox{{background:{bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:5px 8px;font-size:13px;font-weight:400}}
+          QComboBox,QSpinBox{{background:{ctrl_bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:5px 8px;font-size:13px;font-weight:400}}
           QComboBox QLineEdit{{background:transparent;color:{fg};border:0;padding:0;font-size:13px}}
           QComboBox:hover,QSpinBox:hover{{border-color:{acc}}}
           QComboBox::drop-down{{border:0;width:0px}}
           QComboBox::down-arrow{{image:none;width:0px;height:0px}}
-          QComboBox QAbstractItemView{{background:{bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:4px;outline:0}}
+          QComboBox QAbstractItemView{{background:{list_bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:4px;outline:0}}
           QComboBox QAbstractItemView::item{{padding:6px 10px;border-radius:4px}}
           QComboBox QAbstractItemView::item:selected{{background:{hv};color:{fg}}}
-          QCheckBox{{color:{fg};font-size:12px;font-weight:400;spacing:8px;padding:2px}}
-          QCheckBox::indicator{{width:16px;height:16px;border-radius:4px;border:1.5px solid {sub};background:transparent}}
-          QCheckBox::indicator:hover{{border-color:{acc}}}
-          QCheckBox::indicator:checked{{background:{acc};border-color:{acc}}}
         """)
         self.update()
 
@@ -2072,8 +2136,8 @@ class Window(QMainWindow):
         dark = load_prefs()["theme"] == "dark"
         trans = load_prefs()["transparency"]
         dlg_bg = "#202020" if dark else "#f3f3f3"
-        card_bg = ("rgba(43,43,43,195)" if trans else "#2b2b2b") if dark else ("rgba(255,255,255,210)" if trans else "#ffffff")
-        bd = "rgba(255,255,255,20)" if dark else "rgba(0,0,0,18)"
+        card_bg = ("rgba(255,255,255,14)" if trans else "#2b2b2b") if dark else ("rgba(255,255,255,165)" if trans else "#ffffff")
+        bd = "rgba(255,255,255,14)" if dark else "rgba(0,0,0,12)"
         fg = "#ffffff" if dark else "#1b1b1b"
         sub = "#a8a8a8" if dark else "#5f5f5f"
         sb_bg = "rgba(255,255,255,65)" if dark else "rgba(0,0,0,55)"
