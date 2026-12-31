@@ -118,14 +118,18 @@ public partial class MainWindow : Window
                 src.AddHook(WndProc);
         };
         // WindowChrome (GlassFrameThickness=0) resets DWM frame margins after SourceInitialized,
-        // and Win11 DWM treats setting backdrop 2 -> 2 as a no-op. Cycle 1 -> 2 once rendered.
+        // and Win11 DWM skips Mica until the window has completed its first paint.
+        // Defer CycleMica (1 -> 2) + SWP_FRAMECHANGED to ApplicationIdle so it always activates on launch.
         ContentRendered += (_, _) =>
         {
-            NativeMethods.InitWindowFrame(this);
-            if (AppPrefs.Current.Transparency)
-                NativeMethods.CycleMica(this, AppPrefs.Current.Theme == "dark");
-            else
-                NativeMethods.ApplyMica(this, AppPrefs.Current.Theme == "dark", false);
+            Dispatcher.BeginInvoke(() =>
+            {
+                NativeMethods.InitWindowFrame(this);
+                if (AppPrefs.Current.Transparency)
+                    NativeMethods.CycleMica(this, AppPrefs.Current.Theme == "dark");
+                else
+                    NativeMethods.ApplyMica(this, AppPrefs.Current.Theme == "dark", false);
+            }, DispatcherPriority.ApplicationIdle);
         };
         ApplyTheme(includeNativeMica: false);
 

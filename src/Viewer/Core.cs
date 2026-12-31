@@ -118,7 +118,7 @@ public static class NativeMethods
         DwmExtendFrameIntoClientArea(hwnd, ref margins);
     }
 
-    /// <summary>Cycles DWMWA_SYSTEMBACKDROP_TYPE (1 -> 2) once after first render so Win11 DWM doesn't treat 2 -> 2 as a no-op.</summary>
+    /// <summary>Cycles DWMWA_SYSTEMBACKDROP_TYPE (1 -> 2) once visible so Win11 DWM composites Mica without needing minimize/restore.</summary>
     public static void CycleMica(Window window, bool dark)
     {
         IntPtr hwnd = new WindowInteropHelper(window).EnsureHandle();
@@ -130,6 +130,7 @@ public static class NativeMethods
         DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref mica, sizeof(int));
         if (HwndSource.FromHwnd(hwnd)?.CompositionTarget is { } target)
             target.BackgroundColor = Colors.Transparent;
+        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020);
     }
 
     public static void ApplyMica(Window window, bool dark, bool transparency)
