@@ -601,60 +601,88 @@ class AcrylicMenu(QMenu):
         p.end()
         super().paintEvent(e)
 
+def edit_tool_icon(kind, color="#ffffff"):
+    """Crisp vector icons for rotate/flip so we never hit mismatched font glyphs."""
+    pix = QPixmap(64, 64); pix.setDevicePixelRatio(4); pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    pen = QPen(QColor(color), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    p.setPen(pen)
+    if kind in ("rl", "rr"):
+        r = QRectF(3.2, 3.2, 9.6, 9.6)
+        if kind == "rl":
+            p.drawArc(r, 90 * 16, 260 * 16)
+            p.drawLine(QPointF(8.0, 3.2), QPointF(5.5, 1.4))
+            p.drawLine(QPointF(8.0, 3.2), QPointF(5.5, 5.0))
+        else:
+            p.drawArc(r, 90 * 16, -260 * 16)
+            p.drawLine(QPointF(8.0, 3.2), QPointF(10.5, 1.4))
+            p.drawLine(QPointF(8.0, 3.2), QPointF(10.5, 5.0))
+    elif kind == "fh":
+        # Horizontal flip (two opposing horizontal arrows)
+        p.drawLine(QPointF(2.5, 5.5), QPointF(13.5, 5.5))
+        p.drawLine(QPointF(13.5, 5.5), QPointF(11.0, 3.2))
+        p.drawLine(QPointF(13.5, 5.5), QPointF(11.0, 7.8))
+        p.drawLine(QPointF(13.5, 10.5), QPointF(2.5, 10.5))
+        p.drawLine(QPointF(2.5, 10.5), QPointF(5.0, 8.2))
+        p.drawLine(QPointF(2.5, 10.5), QPointF(5.0, 12.8))
+    elif kind == "fv":
+        # Vertical flip (two opposing vertical arrows)
+        p.drawLine(QPointF(5.5, 2.5), QPointF(5.5, 13.5))
+        p.drawLine(QPointF(5.5, 13.5), QPointF(3.2, 11.0))
+        p.drawLine(QPointF(5.5, 13.5), QPointF(7.8, 11.0))
+        p.drawLine(QPointF(10.5, 13.5), QPointF(10.5, 2.5))
+        p.drawLine(QPointF(10.5, 2.5), QPointF(8.2, 5.0))
+        p.drawLine(QPointF(10.5, 2.5), QPointF(12.8, 5.0))
+    p.end()
+    return QIcon(pix)
+
 class HomeLinkButton(QPushButton):
-    """Frameless icon + label link button with underline on hover/focus."""
+    """Frameless left-aligned icon + label link button; underlines only on hover."""
     def __init__(self, glyph, label, fn, parent=None):
         super().__init__(parent)
         self._glyph = glyph
         self._label = label
         self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.StrongFocus)
+        self.setFocusPolicy(Qt.NoFocus)
         self.setFlat(True)
         self.clicked.connect(fn)
         self.setFixedSize(self.sizeHint())
 
     def sizeHint(self):
-        gf = QFont("Segoe Fluent Icons"); gf.setPixelSize(16)
-        tf = QFont("Segoe UI Variable Text"); tf.setPixelSize(15); tf.setWeight(QFont.DemiBold)
+        gf = QFont("Segoe Fluent Icons"); gf.setPixelSize(15)
+        tf = QFont("Segoe UI Variable Text"); tf.setPixelSize(14); tf.setWeight(QFont.Normal)
         gm = QFontMetricsF(gf)
         tm = QFontMetricsF(tf)
-        w = int(gm.horizontalAdvance(self._glyph) + 10 + tm.horizontalAdvance(self._label) + 16)
-        h = int(max(gm.height(), tm.height()) + 14)
+        w = int(20 + 10 + tm.horizontalAdvance(self._label) + 12)
+        h = int(max(gm.height(), tm.height()) + 12)
         return QSize(w, h)
 
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        gf = QFont("Segoe Fluent Icons"); gf.setPixelSize(16)
-        tf = QFont("Segoe UI Variable Text"); tf.setPixelSize(15); tf.setWeight(QFont.DemiBold)
+        gf = QFont("Segoe Fluent Icons"); gf.setPixelSize(15)
+        tf = QFont("Segoe UI Variable Text"); tf.setPixelSize(14); tf.setWeight(QFont.Normal)
         gm = QFontMetricsF(gf)
         tm = QFontMetricsF(tf)
+        icon_col = 20
         gap = 10
-        gw = gm.horizontalAdvance(self._glyph)
-        tw = tm.horizontalAdvance(self._label)
-        x = (self.width() - (gw + gap + tw)) / 2
+        x = 4
         gy = (self.height() + gm.ascent() - gm.descent()) / 2 - 1
         ty = (self.height() + tm.ascent() - tm.descent()) / 2 - 1
         dark = load_prefs()["theme"] == "dark"
-        fg = QColor("white") if dark else QColor("#1b1b1b")
-        if self.underMouse() or self.hasFocus():
-            fg = QColor("#4cc2ff") if dark else QColor("#0067c0")
-
-        if dark:
-            gpath = QPainterPath(); gpath.addText(x, gy, gf, self._glyph)
-            tpath = QPainterPath(); tpath.addText(x + gw + gap, ty, tf, self._label)
-            pen = QPen(QColor(0, 0, 0, 175), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-            p.strokePath(gpath, pen); p.fillPath(gpath, fg)
-            p.strokePath(tpath, pen); p.fillPath(tpath, fg)
-        else:
-            p.setPen(fg)
-            p.setFont(gf); p.drawText(QPointF(x, gy), self._glyph)
-            p.setFont(tf); p.drawText(QPointF(x + gw + gap, ty), self._label)
-
-        if self.underMouse() or self.hasFocus():
+        hovered = self.underMouse()
+        fg = (QColor("#4cc2ff") if dark else QColor("#0067c0")) if hovered else (QColor("white") if dark else QColor("#1b1b1b"))
+        p.setPen(fg)
+        p.setFont(gf)
+        p.drawText(QRectF(x, 0, icon_col, self.height()), Qt.AlignCenter, self._glyph)
+        p.setFont(tf)
+        p.drawText(QPointF(x + icon_col + gap, ty), self._label)
+        if hovered:
             uy = int(ty + 4)
-            p.setPen(QPen(fg, 1.6))
-            p.drawLine(int(x), uy, int(x + gw + gap + tw), uy)
+            tx = x + icon_col + gap
+            p.setPen(QPen(fg, 1.2))
+            p.drawLine(int(tx), uy, int(tx + tm.horizontalAdvance(self._label)), uy)
         p.end()
 
 class Pill(QLabel):
@@ -998,19 +1026,13 @@ class EditPage(QWidget):
         root.setContentsMargins(0, 36, 0, 0)
         root.setSpacing(0)
 
-        # Top toolbar: Reset | Crop (active underline) | Save copy / Cancel
+        # Top toolbar: Crop (active underline) | Save copy / Cancel
         top = QFrame(self); top.setObjectName("edit_top")
         tly = QHBoxLayout(top)
         tly.setContentsMargins(20, 10, 20, 10)
         tly.setSpacing(10)
 
-        self.reset_btn = QPushButton("Reset")
-        self.reset_btn.setObjectName("edit_ghost")
-        self.reset_btn.setCursor(Qt.PointingHandCursor)
-        self.reset_btn.clicked.connect(self._reset)
-        tly.addWidget(self.reset_btn)
         tly.addStretch(1)
-
         tab = QLabel("\uE7A8  Crop")
         tab.setObjectName("edit_tab")
         tly.addWidget(tab)
@@ -1032,15 +1054,15 @@ class EditPage(QWidget):
         self.preview = CropPreview(self)
         root.addWidget(self.preview, 1)
 
-        # Bottom controls: ONLY rotate, aspect-ratio preset, flip, and resize
+        # Bottom controls: rotate, aspect-ratio preset, flip, reset, and clean resize inputs
         bot = QFrame(self); bot.setObjectName("edit_bot")
         bly = QVBoxLayout(bot)
         bly.setContentsMargins(24, 12, 24, 18)
         bly.setSpacing(10)
 
-        row1 = QHBoxLayout(); row1.setSpacing(14)
-        self.rl_btn = QPushButton("\uE7AD"); self.rl_btn.setObjectName("edit_icon"); self.rl_btn.setToolTip("Rotate left")
-        self.rr_btn = QPushButton("\uE7A7"); self.rr_btn.setObjectName("edit_icon"); self.rr_btn.setToolTip("Rotate right")
+        row1 = QHBoxLayout(); row1.setSpacing(10)
+        self.rl_btn = QPushButton(); self.rl_btn.setObjectName("edit_icon"); self.rl_btn.setToolTip("Rotate left")
+        self.rr_btn = QPushButton(); self.rr_btn.setObjectName("edit_icon"); self.rr_btn.setToolTip("Rotate right")
         self.preset_box = QComboBox()
         self.preset_box.setView(QListView())
         self.preset_box.addItems(list(self.PRESETS.keys()))
@@ -1048,31 +1070,42 @@ class EditPage(QWidget):
         self.preset_box.view().setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.preset_box.view().setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.preset_box.setFixedSize(116, 32)
-        self.fh_btn = QPushButton("\uE8AB"); self.fh_btn.setObjectName("edit_icon"); self.fh_btn.setToolTip("Flip horizontal")
-        self.fv_btn = QPushButton("\uE8AE"); self.fv_btn.setObjectName("edit_icon"); self.fv_btn.setToolTip("Flip vertical")
+        self.fh_btn = QPushButton(); self.fh_btn.setObjectName("edit_icon"); self.fh_btn.setToolTip("Flip horizontal")
+        self.fv_btn = QPushButton(); self.fv_btn.setObjectName("edit_icon"); self.fv_btn.setToolTip("Flip vertical")
+        self.reset_btn = QPushButton("Reset")
+        self.reset_btn.setObjectName("edit_ghost")
+        self.reset_btn.setCursor(Qt.PointingHandCursor)
+        self.reset_btn.clicked.connect(self._reset)
 
         for b in (self.rl_btn, self.rr_btn, self.fh_btn, self.fv_btn):
-            b.setFixedSize(36, 36)
+            b.setFixedSize(34, 34)
+            b.setIconSize(QSize(16, 16))
             b.setCursor(Qt.PointingHandCursor)
 
         row1.addStretch(1)
         row1.addWidget(self.rl_btn)
         row1.addWidget(self.rr_btn)
-        row1.addSpacing(12)
+        row1.addSpacing(8)
         row1.addWidget(self.preset_box)
-        row1.addSpacing(12)
+        row1.addSpacing(8)
         row1.addWidget(self.fh_btn)
         row1.addWidget(self.fv_btn)
+        row1.addSpacing(12)
+        row1.addWidget(self.reset_btn)
         row1.addStretch(1)
         bly.addLayout(row1)
 
         row2 = QHBoxLayout(); row2.setSpacing(10)
         row2.addStretch(1)
         row2.addWidget(QLabel("Width"))
-        self.w_spin = QSpinBox(); self.w_spin.setRange(1, 30000); self.w_spin.setFixedWidth(92)
+        self.w_spin = QSpinBox(); self.w_spin.setRange(1, 30000); self.w_spin.setFixedWidth(84)
+        self.w_spin.setButtonSymbols(QSpinBox.NoButtons)
+        self.w_spin.setAlignment(Qt.AlignCenter)
         row2.addWidget(self.w_spin)
         row2.addWidget(QLabel("Height"))
-        self.h_spin = QSpinBox(); self.h_spin.setRange(1, 30000); self.h_spin.setFixedWidth(92)
+        self.h_spin = QSpinBox(); self.h_spin.setRange(1, 30000); self.h_spin.setFixedWidth(84)
+        self.h_spin.setButtonSymbols(QSpinBox.NoButtons)
+        self.h_spin.setAlignment(Qt.AlignCenter)
         row2.addWidget(self.h_spin)
         self.lock_box = QCheckBox("Lock ratio"); self.lock_box.setChecked(True)
         row2.addWidget(self.lock_box)
@@ -1195,24 +1228,28 @@ class EditPage(QWidget):
         hv = "rgba(255,255,255,22)" if dark else "rgba(0,0,0,14)"
         acc = "#4cc2ff" if dark else "#0067c0"
         acc_fg = "#000000" if dark else "#ffffff"
+        self.rl_btn.setIcon(edit_tool_icon("rl", fg))
+        self.rr_btn.setIcon(edit_tool_icon("rr", fg))
+        self.fh_btn.setIcon(edit_tool_icon("fh", fg))
+        self.fv_btn.setIcon(edit_tool_icon("fv", fg))
         self.setStyleSheet(f"""
           QFrame#edit_top,QFrame#edit_bot{{background:transparent;border:0}}
-          QLabel{{color:{fg};font-size:12px;background:transparent}}
-          QLabel#edit_tab{{font-family:"Segoe Fluent Icons","Segoe UI Variable Text","Segoe UI";font-size:13px;font-weight:600;color:{fg};border-bottom:2px solid {acc};padding:4px 8px 6px 8px}}
-          QPushButton#edit_icon{{font-family:"Segoe Fluent Icons";font-size:16px;color:{fg};background:transparent;border:0;border-radius:6px}}
+          QLabel{{color:{fg};font-size:12px;font-weight:400;background:transparent}}
+          QLabel#edit_tab{{font-family:"Segoe Fluent Icons","Segoe UI Variable Text","Segoe UI";font-size:13px;font-weight:400;color:{fg};border-bottom:2px solid {acc};padding:4px 8px 6px 8px}}
+          QPushButton#edit_icon{{background:transparent;border:0;border-radius:6px}}
           QPushButton#edit_icon:hover{{background:{hv}}}
-          QPushButton#edit_ghost{{color:{sub};background:transparent;border:0;padding:6px 12px;border-radius:6px;font-size:13px}}
+          QPushButton#edit_ghost{{color:{sub};background:transparent;border:1px solid {bd};padding:5px 12px;border-radius:6px;font-size:12px;font-weight:400}}
           QPushButton#edit_ghost:hover{{background:{hv};color:{fg}}}
-          QPushButton#edit_btn{{color:{fg};background:{bg};border:1px solid {bd};border-radius:6px;padding:6px 16px;font-size:13px}}
+          QPushButton#edit_btn{{color:{fg};background:{bg};border:1px solid {bd};border-radius:6px;padding:6px 16px;font-size:13px;font-weight:400}}
           QPushButton#edit_btn:hover{{background:{hv}}}
-          QPushButton#edit_primary{{color:{acc_fg};background:{acc};border:0;border-radius:6px;padding:6px 16px;font-size:13px;font-weight:600}}
-          QComboBox,QSpinBox{{background:{bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:4px 8px;font-size:13px}}
+          QPushButton#edit_primary{{color:{acc_fg};background:{acc};border:0;border-radius:6px;padding:6px 16px;font-size:13px;font-weight:500}}
+          QComboBox,QSpinBox{{background:{bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:5px 8px;font-size:13px;font-weight:400}}
           QComboBox:hover,QSpinBox:hover{{border-color:{acc}}}
           QComboBox::drop-down{{border:0;width:20px}}
           QComboBox QAbstractItemView{{background:{bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:4px;outline:0}}
           QComboBox QAbstractItemView::item{{padding:6px 10px;border-radius:4px}}
           QComboBox QAbstractItemView::item:selected{{background:{hv};color:{fg}}}
-          QCheckBox{{color:{fg};font-size:12px;spacing:6px}}
+          QCheckBox{{color:{fg};font-size:12px;font-weight:400;spacing:6px}}
         """)
         self.update()
 
@@ -1259,7 +1296,7 @@ class Window(QMainWindow):
 
         self.top = TitleBar(self, objectName="top")
         head = QHBoxLayout(self.top); head.setContentsMargins(12, 0, 0, 0); head.setSpacing(0)
-        self.title = Title("Photos")
+        self.title = Title("Viewer")
         self.title.setFixedHeight(32)
         self.title.setAttribute(Qt.WA_TransparentForMouseEvents)
         head.addWidget(self.title, 1, Qt.AlignTop)
@@ -1278,6 +1315,9 @@ class Window(QMainWindow):
 
         self.open_button = HomeLinkButton("\uE8E5", "Open image", self.pick, self.video)
         self.settings_button = HomeLinkButton("\uE713", "Open settings", self.open_settings, self.video)
+        shared_w = max(self.open_button.sizeHint().width(), self.settings_button.sizeHint().width())
+        self.open_button.setFixedWidth(shared_w)
+        self.settings_button.setFixedWidth(shared_w)
         self.open_button.setVisible(not path)
         self.settings_button.setVisible(not path)
 
@@ -1614,12 +1654,13 @@ class Window(QMainWindow):
     def place(self):
         w, h = self.width(), self.height()
         vw, vh = self.video.width(), self.video.height()
-        ow, oh = self.open_button.sizeHint().width(), self.open_button.sizeHint().height()
-        sw = self.settings_button.sizeHint().width()
-        total_h = oh + 10 + self.settings_button.sizeHint().height()
+        ow, oh = self.open_button.width(), self.open_button.height()
+        sh = self.settings_button.height()
+        total_h = oh + 8 + sh
         top_y = (vh - total_h) // 2
-        self.open_button.move((vw - ow) // 2, top_y)
-        self.settings_button.move((vw - sw) // 2, top_y + oh + 10)
+        x = (vw - ow) // 2
+        self.open_button.move(x, top_y)
+        self.settings_button.move(x, top_y + oh + 8)
         self.top.setGeometry(0, 0 if self.shown else -52, w, 52)
         self.top.raise_()
         if self.pill is not None and self.pill.isVisible():
@@ -1633,21 +1674,20 @@ class Window(QMainWindow):
     def open_settings(self):
         self._init_deferred()
         self.settings_page.ensure_built()
-        self.title.setText("Settings")
         self.stack.setCurrentWidget(self.settings_page)
         self.slide(True)
         self.place()
 
     def close_settings(self):
         self.stack.setCurrentWidget(self.video)
-        name = self.path.name if self.path else "Photos"
+        name = self.path.name if self.path else "Viewer"
         self.title.setText(name)
         self.setWindowTitle(name)
         self.place()
 
     def close_edit(self):
         self.stack.setCurrentWidget(self.video)
-        name = self.path.name if self.path else "Photos"
+        name = self.path.name if self.path else "Viewer"
         self.title.setText(name)
         self.setWindowTitle(name)
         self.place()
@@ -1842,7 +1882,6 @@ class Window(QMainWindow):
             return self.error("Editing works on still images only.")
         self._init_deferred()
         self.edit_page.open_file(self.path)
-        self.title.setText("Edit")
         self.stack.setCurrentWidget(self.edit_page)
         self.slide(True)
         self.place()
