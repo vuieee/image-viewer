@@ -1,17 +1,15 @@
-"""Photo/video viewer: PySide6 (Qt Multimedia).
+"""Image viewer for Windows 11 (PySide6, supports still images and animated GIF/WebP/APNG).
 pip install PySide6 pillow pillow-heif rawpy send2trash winrt-runtime winrt-Windows.Foundation winrt-Windows.Storage winrt-Windows.System.UserProfile
-Put ffmpeg.exe on PATH (only needed for trimming).
 """
 import ctypes, os, sys
 from pathlib import Path
 from ctypes import wintypes
 
-
 HERE = Path(__file__).resolve().parent
 os.environ["PATH"] = f"{HERE}{os.pathsep}{os.environ['PATH']}"
 
 from PySide6.QtCore import (
-    QDateTime, QEasingCurve, QEvent, QMimeData, QPoint, QPointF, QProcess,
+    QDateTime, QEasingCurve, QEvent, QMimeData, QPoint, QPointF,
     QPropertyAnimation, QRect, QRectF, QSize, QTimer, QUrl, Qt, Signal,
 )
 from PySide6.QtGui import (
@@ -22,8 +20,8 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QGraphicsOpacityEffect,
     QGraphicsPixmapItem, QGraphicsScene, QGraphicsView, QHBoxLayout,
-    QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox, QPushButton,
-    QSlider, QVBoxLayout, QWidget,
+    QLabel, QMainWindow, QMenu, QMessageBox, QPushButton,
+    QStackedWidget, QVBoxLayout, QWidget,
 )
 
 def pil():
@@ -34,10 +32,8 @@ def pil():
 
 RAW = {".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2", ".raf"}
 CONVERT = RAW | {".avif", ".heic", ".heif", ".psd", ".svg", ".tif", ".tiff"}
-VIDEO = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".wmv", ".m4v", ".ts"}
 ANIMATED = {".gif", ".webp", ".apng"}
-STATIC_MEDIA = (CONVERT | {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".ico", ".jfif"}) - VIDEO
-MEDIA = VIDEO | STATIC_MEDIA
+MEDIA = CONVERT | {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".ico", ".jfif"}
 _TMP = None
 
 def tmp_dir():
@@ -49,7 +45,7 @@ def tmp_dir():
 
 def scan_media_dir(folder):
     """Fast directory scan using os.scandir instead of Path.iterdir()."""
-    exts = STATIC_MEDIA
+    exts = MEDIA
     found = []
     with os.scandir(folder) as it:
         for entry in it:
@@ -66,7 +62,8 @@ def screen_cap(widget):
 
 def read_image(file, cap):
     """Decode at screen size: (image, real size, was reduced, file)."""
-    reader = QImageReader(file); reader.setAutoTransform(True)
+    reader = QImageReader(file)
+    reader.setAutoTransform(True)
     reader.setAllocationLimit(1024)
     size = reader.size()
     turned = reader.transformation() & QImageIOHandler.TransformationRotate90
@@ -93,7 +90,7 @@ class Prefetch:
     def want(self, paths, cap):
         keep = {}
         for path in paths:
-            if path.suffix.lower() in VIDEO | {".gif", ".webp"}:
+            if path.suffix.lower() in {".gif", ".webp"}:
                 continue
             try:
                 key = self.key(path)
@@ -104,14 +101,14 @@ class Prefetch:
         for key, job in self.jobs.items():
             if key not in keep:
                 job.cancel()
-        self.jobs = keep  # nothing else stays in memory
+        self.jobs = keep
 
     def take(self, path):
         if not self.jobs:
             return None
         try:
             job = self.jobs.get(self.key(path))
-            if job is None or job.cancel():  # not started yet: just load it now
+            if job is None or job.cancel():
                 return None
             ready = job.result()
             return None if ready[0].isNull() else ready
@@ -135,7 +132,7 @@ def decode(path):
         return convert(path)
 
 def convert(path):
-    """Return a file that Qt can both read."""
+    """Return a file that Qt can read."""
     ext = path.suffix.lower()
     if ext not in CONVERT:
         return path
@@ -158,52 +155,23 @@ def convert(path):
     return out
 
 class Player:
-    """Qt's built-in media player plus still images and GIFs."""
+    """Still images and animated GIF/WebP/APNG."""
     def __init__(self, view):
         self.view, self.movie = view, None
         self.width = self.height = 0
         self.still = QGraphicsPixmapItem()
         self.still.setTransformationMode(Qt.SmoothTransformation)
-        self.clip = None
         view.scene().addItem(self.still)
-        self.qp, self.source, self.full_file = None, None, None
+        self.source, self.full_file = None, None
         self.real = QSize()
 
-    def make_player(self):
-        if self.qp:
-            return
-        global QMediaPlayer
-        from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
-        from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
-        self.clip = QGraphicsVideoItem()
-        self.view.scene().addItem(self.clip)
-        self.clip.nativeSizeChanged.connect(self.sized)
-        self.qp, self.audio = QMediaPlayer(self.view), QAudioOutput(self.view)
-        self.qp.setAudioOutput(self.audio)
-        self.qp.setVideoOutput(self.clip)
-        self.qp.setLoops(QMediaPlayer.Infinite)
-
-    def sized(self, size):
-        if not size.isEmpty():
-            self.clip.setSize(size); self.show(self.clip, size.width(), size.height())
-
-    def show(self, item, w, h):
+    def show(self, w, h):
         self.width, self.height = int(w), int(h)
-        self.item = item
         self.view.win.fit_window()
         self.view.reset()
 
     def play(self, file, ready=None):
-        self.command("stop")
-        video = Path(file).suffix.lower() in VIDEO
-        if video:
-            self.make_player()
-        if self.clip:
-            self.clip.setVisible(video)
-        self.still.setVisible(not video)
-        if video:
-            self.qp.setSource(QUrl.fromLocalFile(file)); self.qp.play()
-            return
+        self.stop()
         movie = QMovie(file) if (ready is None and Path(file).suffix.lower() in ANIMATED) else None
         if movie and movie.isValid() and movie.frameCount() != 1:
             self.movie = movie
@@ -211,6 +179,7 @@ class Player:
             movie.frameChanged.connect(lambda _: self.still.setPixmap(movie.currentPixmap()))
             movie.finished.connect(movie.start)
             pix = movie.currentPixmap()
+            self.real = pix.size()
             movie.start()
         else:
             img, self.real, reduced, _ = ready or read_image(file, screen_cap(self.view))
@@ -220,58 +189,39 @@ class Player:
                 raise ValueError("This image could not be read.")
         self.source = pix
         self.still.setPixmap(pix)
-        self.show(self.still, pix.width(), pix.height())
+        self.show(pix.width(), pix.height())
 
     def load_full(self):
         """Fetch every pixel once the user zooms in. Returns how much bigger it got."""
-        reader = QImageReader(self.full_file); reader.setAutoTransform(True)
+        reader = QImageReader(self.full_file)
+        reader.setAutoTransform(True)
         reader.setAllocationLimit(1024)
         self.full_file = None
         pix = QPixmap.fromImage(reader.read())
         if pix.isNull():
             return 1
-        ratio = pix.width() / self.width
+        ratio = pix.width() / max(1, self.width)
         self.source, self.width, self.height = pix, pix.width(), pix.height()
-        self.still.setScale(1); self.still.setPixmap(pix)
+        self.still.setScale(1)
+        self.still.setPixmap(pix)
         return ratio
 
-    def command(self, name, *args):
-        if name == "stop":
-            if self.movie:
-                self.movie.stop(); self.movie = None
-            self.source = self.full_file = None
-            self.still.setScale(1)
-            if self.qp:
-                self.qp.stop(); self.qp.setSource(QUrl())
-        elif name == "seek" and self.qp:
-            self.qp.setPosition(int(self.qp.duration() * args[0] / 100))
-        elif name == "screenshot-to-file":
-            img = (self.movie.currentImage() if self.movie
-                   else self.clip.videoSink().videoFrame().toImage())
-            img.save(args[0])
-
-    @property
-    def pause(self):
+    def stop(self):
         if self.movie:
-            return self.movie.state() == QMovie.Paused
-        return not self.qp or self.qp.playbackState() != QMediaPlayer.PlayingState
+            self.movie.stop()
+            self.movie = None
+        self.source = self.full_file = None
+        self.still.setScale(1)
 
-    @pause.setter
-    def pause(self, value):
+    @property
+    def paused(self):
+        return bool(self.movie and self.movie.state() == QMovie.Paused)
+
+    def toggle_pause(self):
         if self.movie:
-            self.movie.setPaused(value)
-        elif self.qp:
-            self.qp.pause() if value else self.qp.play()
+            self.movie.setPaused(not self.paused)
 
-    @property
-    def time_pos(self):
-        return self.qp.position() / 1000 if self.qp and self.qp.source().isValid() else None
-
-    @property
-    def duration(self):
-        return self.qp.duration() / 1000 if self.qp and self.qp.source().isValid() else None
-
-class Video(QGraphicsView):
+class Canvas(QGraphicsView):
     def __init__(self, win):
         super().__init__(win)
         self.win, self.drag = win, None
@@ -301,8 +251,8 @@ class Video(QGraphicsView):
         y = self.viewport().height() / max(1, self.m.height)
         fit = min(x, y)
         if max(x, y) - fit < fit * .01:
-            fit = max(x, y)  # no hairline gap from rounding
-        if not self.win.video_mode and (self.win.isMaximized() or self.win.isFullScreen()):
+            fit = max(x, y)
+        if self.win.isMaximized() or self.win.isFullScreen():
             fit = min(fit, 1.0)
         return fit * 2 ** self.z
 
@@ -349,15 +299,15 @@ class Video(QGraphicsView):
         self.apply()
 
     def wheelEvent(self, e):
+        if not self.win.path:
+            return
         if e.angleDelta().y() > 0 and self.m.full_file:
             self.c *= self.m.load_full()
             self.apply()
         pos = e.position()
         offset = pos - QPointF(self.viewport().width() / 2, self.viewport().height() / 2)
         self.anchor = (self.mapToScene(pos.toPoint()), offset)
-        low = 0.0 if self.win.video_mode else -2.0
-        new = max(low, min(5.0, self.tz + e.angleDelta().y() / 480))
-        # always stop at the original view when passing it
+        new = max(-2.0, min(5.0, self.tz + e.angleDelta().y() / 480))
         if self.tz * new < 0 or abs(new) < .1:
             new = 0.0
         self.tz = new
@@ -393,15 +343,8 @@ class Video(QGraphicsView):
     def mouseDoubleClickEvent(self, e):
         self.reset()
 
-# Segoe Fluent Icons ships with Windows 11
-PREV, NEXT, PLAY, PAUSE, FULL, CUT = "\ue892", "\ue893", "\ue768", "\ue769", "\ue740", "\ue8c6"
+# Segoe Fluent Icons glyphs (Windows 11)
 MIN, MAX, RESTORE, CLOSE = "\ue921", "\ue922", "\ue923", "\ue8bb"
-
-def button(glyph, fn, icon=True):
-    b = QPushButton(glyph, clicked=fn, focusPolicy=Qt.NoFocus)
-    if icon:
-        b.setObjectName("icon")
-    return b
 
 def outlined(widget, text, font, color, x=None):
     """White text with a dark edge, like subtitles, so it reads on any picture."""
@@ -417,7 +360,6 @@ def outlined(widget, text, font, color, x=None):
 class Title(QLabel):
     def paintEvent(self, e):
         font = QFont("Segoe UI Variable Text"); font.setPixelSize(13)
-        # Leave left padding for half the 2.6px stroke so the first glyph never clips
         outlined(self, self.text(), font, QColor("white"), 3)
 
 class CaptionButton(QPushButton):
@@ -437,54 +379,6 @@ class TitleBar(QFrame):
     def mouseDoubleClickEvent(self, e):
         self.window().maximize()
 
-class TrimSlider(QSlider):
-    """Seek bar that shows the kept range and lets you drag its two ends."""
-    def __init__(self, win):
-        super().__init__(Qt.Horizontal, focusPolicy=Qt.NoFocus)
-        self.win, self.dragging = win, None
-        self.setRange(0, 1000)
-        self.setFixedHeight(28)
-
-    def x_of(self, t):
-        return 6 + t / self.win.video.m.duration * (self.width() - 12)
-
-    def ends(self):
-        w = self.win
-        return (w.a or 0, w.b if w.b is not None else w.video.m.duration or 0)
-
-    def paintEvent(self, e):
-        super().paintEvent(e)
-        if not self.win.video.m.duration:
-            return
-        a, b = map(self.x_of, self.ends())
-        p = QPainter(self)
-        p.fillRect(QRectF(a, 6, b - a, 16), QColor(255, 196, 0, 70))
-        for x in (a, b):
-            p.fillRect(QRectF(x - 3, 2, 6, 24), QColor("#ffc400"))
-
-    def mousePressEvent(self, e):
-        if self.win.video.m.duration:
-            x = e.position().x()
-            near = min((abs(x - self.x_of(t)), k) for k, t in zip("ab", self.ends()))
-            self.dragging = near[1] if near[0] <= 8 else "seek"
-            self.mouseMoveEvent(e)
-
-    def mouseMoveEvent(self, e):
-        d = self.win.video.m.duration
-        if not (self.dragging and d):
-            return
-        t = max(0, min(d, (e.position().x() - 6) / (self.width() - 12) * d))
-        a, b = self.ends()
-        if self.dragging == "a":
-            self.win.a = t = min(t, b - .1)
-        elif self.dragging == "b":
-            self.win.b = t = max(t, a + .1)
-        self.win.video.m.command("seek", t / d * 100)
-        self.win.wake(); self.update()
-
-    def mouseReleaseEvent(self, e):
-        self.dragging = None
-
 def glyph_icon(glyph, color="#ffffff"):
     pix = QPixmap(64, 64); pix.setDevicePixelRatio(4); pix.fill(Qt.transparent)
     p = QPainter(pix)
@@ -494,10 +388,12 @@ def glyph_icon(glyph, color="#ffffff"):
     p.drawText(QRectF(0, 0, 16, 16), Qt.AlignCenter, glyph); p.end()
     return QIcon(pix)
 
-ICONS = {"Open…": 0xE8E5, "Save as": 0xE792, "Print": 0xE749, "Copy": 0xE8C8, "Copy as path": 0xE71B,
-         "Share": 0xE72D, "Lock screen": 0xE72E, "Background": 0xE91B, "File info": 0xE946,
-         "Resize image": 0xE740, "Add or remove favorite": 0xEB51, "Show filmstrip": 0xE8A9,
-         "Open with": 0xE7AC, "Open in File Explorer": 0xEC50, "Settings": 0xE713, "Delete": 0xE74D}
+ICONS = {
+    "Open…": 0xE8E5, "Save as": 0xE792, "Print": 0xE749, "Copy": 0xE8C8,
+    "Copy as path": 0xE71B, "Lock screen": 0xE72E, "Background": 0xE91B,
+    "File info": 0xE946, "Edit": 0xE70F, "Open with": 0xE7AC,
+    "Open in File Explorer": 0xEC50, "Settings": 0xE713, "Delete": 0xE74D,
+}
 
 _PREFS_DEFAULT = {"theme": "dark", "transparency": True}
 _prefs = None
@@ -539,7 +435,8 @@ def app_version():
         vfile = Path(getattr(sys, "_MEIPASS", HERE)) / "version.txt"
         if vfile.is_file():
             import re
-            m = re.search(r"FileVersion['\"]?\s*,\s*['\"]([^'\"]+)['\"]", vfile.read_text(encoding="utf-8", errors="ignore"))
+            m = re.search(r"(?:ProductVersion|FileVersion)['\"]?\s*,\s*['\"]([^'\"]+)['\"]",
+                          vfile.read_text(encoding="utf-8", errors="ignore"))
             if m:
                 return m.group(1)
     except Exception:
@@ -558,7 +455,6 @@ def _compute_wallpaper_img(path, size):
     src = reader.size()
     if not src.isValid():
         return QImage()
-    # Keep enough resolution (~1/12 screen) so upscaling looks silky smooth, not blocky
     tw, th = max(1, size.width() // 12), max(1, size.height() // 12)
     if src.width() > tw * 4 and src.height() > th * 4:
         scaled = src.scaled(size.width(), size.height(), Qt.KeepAspectRatioByExpanding)
@@ -570,7 +466,6 @@ def _compute_wallpaper_img(path, size):
     img = img.scaled(size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
     img = img.copy((img.width() - size.width()) // 2, (img.height() - size.height()) // 2,
                    size.width(), size.height())
-    # Soft multi-pass blur via halve/grow steps for smooth Mica gradients
     small = img.scaled(tw, th, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
     for _ in range(2):
         half = small.scaled(max(1, tw // 3), max(1, th // 3), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
@@ -632,8 +527,7 @@ def paint_mica(widget, p, lift=0):
     """Paint the part of the blurred wallpaper that lies behind this widget."""
     prefs = load_prefs()
     dark = prefs["theme"] == "dark"
-    base = QColor(32, 32, 32) if dark else QColor(243, 243, 243)
-    p.fillRect(widget.rect(), base)
+    p.fillRect(widget.rect(), QColor(32, 32, 32) if dark else QColor(243, 243, 243))
     if not prefs["transparency"]:
         return
     screen = widget.screen().geometry()
@@ -647,29 +541,6 @@ def paint_mica(widget, p, lift=0):
         tint = QColor(10 + lift, 12 + lift, 20 + lift, 165) if dark else QColor(245, 245, 248, 185)
         p.fillRect(widget.rect(), tint)
 
-_grain = []
-
-def grain():
-    if not _grain:
-        img = QImage(os.urandom(64 * 64), 64, 64, 64, QImage.Format_Grayscale8).copy()
-        out = QImage(64, 64, QImage.Format_ARGB32); out.fill(Qt.transparent)
-        p = QPainter(out); p.setOpacity(.025); p.drawImage(0, 0, img); p.end()
-        _grain.append(QPixmap.fromImage(out))
-    return _grain[0]
-
-def blurred(pix):
-    """Smooth frosted-glass blur without blocky nearest-neighbor/over-downscale artifacts."""
-    if pix.isNull():
-        return pix
-    # Convert to ARGB32 QImage and run dual halve-and-grow tent passes with SmoothTransformation
-    w, h = pix.width(), pix.height()
-    img = pix.toImage()
-    for factor in (2, 4, 3):
-        sw, sh = max(1, w // factor), max(1, h // factor)
-        img = img.scaled(sw, sh, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        img = img.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-    return QPixmap.fromImage(img)
-
 def apply_dwm_acrylic(hwnd):
     """Enable native Windows 11 GPU Acrylic blur on a popup/menu window."""
     if sys.platform != "win32":
@@ -677,16 +548,14 @@ def apply_dwm_acrylic(hwnd):
     try:
         hwnd = wintypes.HWND(int(hwnd))
         dwm = ctypes.windll.dwmapi
-        # Dark mode (20=1) and native rounded corners (33=2)
-        for attr, value in ((20, 1), (33, 2)):
+        for attr, value in ((20, 1 if load_prefs()["theme"] == "dark" else 0), (33, 2)):
             v = ctypes.c_int(value)
             dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))
-        # SetWindowCompositionAttribute works cleanly with Qt's WA_TranslucentBackground popups
         class ACCENT_POLICY(ctypes.Structure):
             _fields_ = [
                 ("AccentState", ctypes.c_int),
                 ("AccentFlags", ctypes.c_int),
-                ("GradientColor", ctypes.c_uint),  # ABGR
+                ("GradientColor", ctypes.c_uint),
                 ("AnimationId", ctypes.c_int),
             ]
         class WINDOWCOMPOSITIONATTRIBDATA(ctypes.Structure):
@@ -695,21 +564,12 @@ def apply_dwm_acrylic(hwnd):
                 ("Data", ctypes.POINTER(ACCENT_POLICY)),
                 ("SizeOfData", ctypes.c_size_t),
             ]
-        # ACCENT_ENABLE_ACRYLICBLURBEHIND = 4, ABGR tint #202024 at ~56% alpha (0x8F)
-        accent = ACCENT_POLICY(4, 2, 0x8F242020, 0)
+        tint = 0x8F242020 if load_prefs()["theme"] == "dark" else 0xCCF5F5F5
+        accent = ACCENT_POLICY(4, 2, tint, 0)
         data = WINDOWCOMPOSITIONATTRIBDATA(19, ctypes.pointer(accent), ctypes.sizeof(accent))
-        ok = bool(ctypes.windll.user32.SetWindowCompositionAttribute(hwnd, ctypes.byref(data)))
-        return ok
+        return bool(ctypes.windll.user32.SetWindowCompositionAttribute(hwnd, ctypes.byref(data)))
     except Exception:
         return False
-
-def paint_acrylic(widget, p, back):
-    if back.isNull():
-        paint_mica(widget, p, 14)
-    else:
-        p.drawPixmap(widget.rect(), back)
-        p.fillRect(widget.rect(), QColor(30, 30, 34, 140))
-    p.drawTiledPixmap(widget.rect(), grain())
 
 class AcrylicMenu(QMenu):
     def __init__(self, *args):
@@ -719,28 +579,26 @@ class AcrylicMenu(QMenu):
         self._native_acrylic = False
 
     def showEvent(self, e):
-        prefs = load_prefs()
-        self._native_acrylic = prefs["transparency"] and apply_dwm_acrylic(self.winId())
+        self._native_acrylic = load_prefs()["transparency"] and apply_dwm_acrylic(self.winId())
         super().showEvent(e)
 
     def paintEvent(self, e):
-        prefs = load_prefs()
-        dark = prefs["theme"] == "dark"
+        dark = load_prefs()["theme"] == "dark"
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         border = QColor(255, 255, 255, 36) if dark else QColor(0, 0, 0, 28)
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
         if self._native_acrylic:
-            # Clear Qt buffer to transparent so Windows' live GPU Acrylic blur shows through directly
             p.setCompositionMode(QPainter.CompositionMode_Source)
             p.fillRect(self.rect(), QColor(0, 0, 0, 0))
             p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-            path = QPainterPath(); path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
-            p.setPen(border); p.drawPath(path); p.end()
         else:
-            path = QPainterPath(); path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
             p.setClipPath(path)
             p.fillRect(self.rect(), QColor(34, 34, 38, 245) if dark else QColor(249, 249, 249, 245))
-            p.setPen(border); p.drawPath(path); p.end()
+        p.setPen(border)
+        p.drawPath(path)
+        p.end()
         super().paintEvent(e)
 
 class Pill(QLabel):
@@ -759,9 +617,8 @@ class Pill(QLabel):
         gm = QFontMetricsF(gf)
         tm = QFontMetricsF(tf)
         gap = 8
-        w = int(gm.horizontalAdvance(glyph) + gap + tm.horizontalAdvance(text) + 16)
-        h = int(max(gm.height(), tm.height()) + 12)
-        self.setFixedSize(w, h)
+        self.setFixedSize(int(gm.horizontalAdvance(glyph) + gap + tm.horizontalAdvance(text) + 16),
+                          int(max(gm.height(), tm.height()) + 12))
         self.update()
 
     def paintEvent(self, e):
@@ -786,63 +643,268 @@ class Pill(QLabel):
         p.fillPath(path, QColor("white"))
         p.end()
 
+class ToggleSwitch(QWidget):
+    """Fluent Windows 11 pill toggle switch with smooth rounded track and thumb."""
+    toggled = Signal(bool)
+
+    def __init__(self, checked=False, parent=None):
+        super().__init__(parent)
+        self._checked = bool(checked)
+        self._dark = True
+        self.setFixedSize(44, 22)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def isChecked(self):
+        return self._checked
+
+    def setChecked(self, val):
+        val = bool(val)
+        if val != self._checked:
+            self._checked = val
+            self.update()
+
+    def setDark(self, dark):
+        self._dark = bool(dark)
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self._checked = not self._checked
+            self.update()
+            self.toggled.emit(self._checked)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        if self._checked:
+            accent = QColor("#4cc2ff") if self._dark else QColor("#0067c0")
+            p.setPen(Qt.NoPen)
+            p.setBrush(accent)
+            p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+            p.setBrush(QColor("#000000") if self._dark else QColor("#ffffff"))
+            p.drawEllipse(QRectF(r.right() - 16, r.center().y() - 6.5, 13, 13))
+        else:
+            p.setPen(QPen(QColor("#999999") if self._dark else QColor("#666666"), 1.2))
+            p.setBrush(Qt.transparent)
+            p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#cccccc") if self._dark else QColor("#555555"))
+            p.drawEllipse(QRectF(r.left() + 4, r.center().y() - 6.5, 13, 13))
+        p.end()
+
+class SettingsPage(QWidget):
+    """In-window Fluent Settings page (not a floating dialog)."""
+    backRequested = Signal()
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self._built = False
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        paint_mica(self, p)
+        p.end()
+
+    def ensure_built(self):
+        if self._built:
+            self.restyle()
+            return
+        self._built = True
+        from PySide6.QtWidgets import QComboBox, QListView
+        prefs = load_prefs()
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        # Top navigation row (below titlebar drag region)
+        nav = QHBoxLayout()
+        nav.setContentsMargins(20, 40, 24, 8)
+        nav.setSpacing(10)
+        self.back_btn = QPushButton("\uE72B")
+        self.back_btn.setObjectName("back_btn")
+        self.back_btn.setFixedSize(36, 36)
+        self.back_btn.setCursor(Qt.PointingHandCursor)
+        self.back_btn.clicked.connect(self.backRequested.emit)
+        nav.addWidget(self.back_btn)
+        self.header = QLabel("Settings")
+        self.header.setObjectName("header")
+        nav.addWidget(self.header, 1)
+        outer.addLayout(nav)
+
+        # Centered content column
+        body_wrap = QHBoxLayout()
+        body_wrap.setContentsMargins(24, 8, 24, 24)
+        col = QVBoxLayout()
+        col.setSpacing(10)
+        container = QWidget()
+        container.setMaximumWidth(720)
+        container.setLayout(col)
+        body_wrap.addStretch(1)
+        body_wrap.addWidget(container, 10)
+        body_wrap.addStretch(1)
+        outer.addLayout(body_wrap, 1)
+
+        def make_card(glyph, title, subtitle, controls):
+            c = QFrame(container)
+            c.setObjectName("card")
+            ly = QHBoxLayout(c)
+            ly.setContentsMargins(18, 14, 18, 14)
+            ly.setSpacing(14)
+            ic = QLabel(glyph)
+            ic.setObjectName("card_icon")
+            ic.setFixedWidth(24)
+            ic.setAlignment(Qt.AlignCenter)
+            ly.addWidget(ic)
+            txt = QVBoxLayout(); txt.setSpacing(2)
+            t = QLabel(title); t.setObjectName("card_title")
+            s = QLabel(subtitle); s.setObjectName("card_sub"); s.setWordWrap(True)
+            txt.addWidget(t); txt.addWidget(s)
+            ly.addLayout(txt, 1)
+            for ctrl in controls:
+                ly.addWidget(ctrl)
+            return c
+
+        sec1 = QLabel("Personalization"); sec1.setObjectName("sec")
+        col.addWidget(sec1)
+
+        self.theme_box = QComboBox()
+        self.theme_box.setView(QListView())
+        self.theme_box.addItems(["Dark", "Light"])
+        self.theme_box.setMaxVisibleItems(2)
+        self.theme_box.view().setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.theme_box.view().setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.theme_box.setCurrentText("Dark" if prefs["theme"] == "dark" else "Light")
+        self.theme_box.setFixedSize(112, 32)
+        self.theme_box.currentTextChanged.connect(self._on_theme)
+
+        self.trans_lbl = QLabel("On" if prefs["transparency"] else "Off")
+        self.trans_lbl.setObjectName("card_sub")
+        self.trans_lbl.setFixedWidth(26)
+        self.trans_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.trans_sw = ToggleSwitch(prefs["transparency"])
+        self.trans_sw.toggled.connect(self._on_trans)
+
+        col.addWidget(make_card("\uE790", "Theme", "Choose light or dark mode for the viewer", [self.theme_box]))
+        col.addWidget(make_card("\uE706", "Transparency", "Enable Mica backdrop and Acrylic menus", [self.trans_lbl, self.trans_sw]))
+
+        sec2 = QLabel("About"); sec2.setObjectName("sec")
+        col.addWidget(sec2)
+
+        about = QFrame(container)
+        about.setObjectName("card")
+        aly = QVBoxLayout(about)
+        aly.setContentsMargins(18, 16, 18, 16)
+        aly.setSpacing(6)
+        top_row = QHBoxLayout()
+        app_lbl = QLabel("Viewer"); app_lbl.setObjectName("card_title")
+        self.ver_lbl = QLabel(f"Version {app_version()}"); self.ver_lbl.setObjectName("card_sub")
+        top_row.addWidget(app_lbl, 1); top_row.addWidget(self.ver_lbl)
+        aly.addLayout(top_row)
+        creator = QLabel("Created by vuieee"); creator.setObjectName("card_sub")
+        aly.addWidget(creator)
+        self.links_lbl = QLabel()
+        self.links_lbl.setOpenExternalLinks(True)
+        aly.addWidget(self.links_lbl)
+        col.addWidget(about)
+        col.addStretch(1)
+
+        self.restyle()
+
+    def _on_theme(self, text):
+        prefs = load_prefs()
+        prefs["theme"] = text.lower()
+        save_prefs(prefs)
+        self.win.apply_theme()
+        self.restyle()
+
+    def _on_trans(self, checked):
+        prefs = load_prefs()
+        prefs["transparency"] = bool(checked)
+        self.trans_lbl.setText("On" if checked else "Off")
+        save_prefs(prefs)
+        self.win.apply_theme()
+        self.restyle()
+
+    def restyle(self):
+        prefs = load_prefs()
+        dark = prefs["theme"] == "dark"
+        bg = "rgba(43,43,43,210)" if dark else "rgba(255,255,255,220)"
+        bd = "rgba(255,255,255,18)" if dark else "rgba(0,0,0,18)"
+        fg = "#ffffff" if dark else "#1b1b1b"
+        sub = "#b5b5b5" if dark else "#5f5f5f"
+        acc = "#4cc2ff" if dark else "#0067c0"
+        pop_bg = "#2b2b2b" if dark else "#ffffff"
+        hv_bg = "rgba(255,255,255,20)" if dark else "rgba(0,0,0,12)"
+        self.trans_sw.setDark(dark)
+        self.theme_box.blockSignals(True)
+        self.theme_box.setCurrentText("Dark" if dark else "Light")
+        self.theme_box.blockSignals(False)
+        self.trans_sw.setChecked(prefs["transparency"])
+        self.trans_lbl.setText("On" if prefs["transparency"] else "Off")
+        self.ver_lbl.setText(f"Version {app_version()}")
+        self.setStyleSheet(f"""
+          QPushButton#back_btn{{font-family:"Segoe Fluent Icons";font-size:14px;color:{fg};background:transparent;border:0;border-radius:6px}}
+          QPushButton#back_btn:hover{{background:{hv_bg}}}
+          QLabel#header{{font-family:"Segoe UI Variable Display","Segoe UI";font-size:24px;font-weight:600;color:{fg};background:transparent}}
+          QLabel#sec{{font-size:13px;font-weight:600;color:{fg};padding-top:10px;background:transparent}}
+          QFrame#card{{background:{bg};border:1px solid {bd};border-radius:8px}}
+          QLabel#card_icon{{font-family:"Segoe Fluent Icons";font-size:16px;color:{fg};background:transparent}}
+          QLabel#card_title{{font-size:13px;font-weight:600;color:{fg};background:transparent}}
+          QLabel#card_sub{{font-size:12px;color:{sub};background:transparent}}
+          QComboBox{{background:{pop_bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:4px 10px;font-size:13px}}
+          QComboBox:hover{{border-color:{acc}}}
+          QComboBox::drop-down{{border:0;width:22px}}
+          QComboBox QAbstractItemView{{background:{pop_bg};color:{fg};border:1px solid {bd};border-radius:6px;padding:4px;outline:0}}
+          QComboBox QAbstractItemView::item{{padding:6px 10px;border-radius:4px}}
+          QComboBox QAbstractItemView::item:selected{{background:{hv_bg};color:{fg}}}
+        """)
+        self.links_lbl.setText(
+            f'<a style="color:{acc};text-decoration:none" href="https://github.com/vuieee/image-viewer">GitHub repository</a>'
+            f'<span style="color:{sub}"> &nbsp;&middot;&nbsp; </span>'
+            f'<a style="color:{acc};text-decoration:none" href="https://github.com/vuieee/image-viewer/issues">Report an issue</a>'
+        )
+        self.update()
+
 class Window(QMainWindow):
     _wall_ready = Signal(object, object)
     _dir_ready = Signal(int, object, object)
     _img_ready = Signal(int, object, object)
 
     def __init__(self, path):
-        # a normal window (not Qt frameless) keeps Windows' rounded corners and acrylic
         super().__init__(flags=Qt.Window | Qt.CustomizeWindowHint | Qt.WindowTitleHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.video_mode = False
         self.ahead = Prefetch()
-        self.files, self.i, self.a, self.b = [], 0, None, None
+        self.files, self.i = [], 0
         self._scan_gen = 0
         self._load_gen = 0
         self.menu = None
         self._deferred_ready = False
         self.pill = None
-        self.bar = None
         self.anims = []
         self.idle = None
-        self.tick = None
         self.watch = None
         self._wall_ready.connect(self._on_wallpaper_ready)
         self._dir_ready.connect(self._on_dir_ready)
         self._img_ready.connect(self._on_img_ready)
-        self.video = Video(self)
-        self.setCentralWidget(self.video)
+
+        self.stack = QStackedWidget(self)
+        self.setCentralWidget(self.stack)
+
+        self.video = Canvas(self)
+        self.stack.addWidget(self.video)
+
+        self.settings_page = SettingsPage(self)
+        self.settings_page.backRequested.connect(self.close_settings)
+        self.stack.addWidget(self.settings_page)
+
         area = QApplication.primaryScreen().availableGeometry()
         self.resize(min(1280, int(area.width() * .75)), min(800, int(area.height() * .8)))
         self.move(area.center() - self.rect().center())
-        self.setStyleSheet("""
-          QMainWindow,QGraphicsView{background:transparent;border:0}
-          *{font-family:"Segoe UI Variable Text","Segoe UI"}
-          #toast{background:transparent;color:white;border:0;padding:9px 17px;font-size:13px}
-          #open{background:#2c2c2c;color:white;border:1px solid #454545;border-radius:8px;padding:8px 16px;font-size:13px}
-          #open:hover{background:#383838;color:white}
-          QDialog{background:#202020} QDialog QLabel{color:white;font-size:13px}
-          QDialog QPushButton,QDialog QSpinBox{background:#2c2c2c;color:white;border:1px solid #454545;border-radius:4px;padding:6px 18px;font-size:13px}
-          QDialog QPushButton:hover{background:#383838} QDialog QPushButton:default{border-color:#4cc2ff}
-          QPushButton#win,QPushButton#close{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-size:10px;color:white;border:0;padding:0;background:transparent}
-          QPushButton#win:hover{color:#4cc2ff;background:transparent}
-          QPushButton#close:hover{color:#ff4d57;background:transparent}
-          #top QLabel{font-size:12px}
-          #bar{background:rgba(0,0,0,170)} #bar QLabel,#top QLabel{color:white}
-          #top{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(0,0,0,170),stop:1 rgba(0,0,0,0))}
-          QPushButton#icon{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-size:14px;padding:8px 14px}
-          QPushButton{color:white;background:none;border:0;padding:6px 10px;font-size:15px}
-          QPushButton:hover{color:#4cc2ff}
-          QSlider::groove:horizontal{height:3px;background:#666}
-          QSlider::sub-page:horizontal{background:#4cc2ff}
-          QSlider::handle:horizontal{width:12px;margin:-5px 0;border-radius:6px;background:white}
-          QMenu{background:transparent;color:white;padding:4px;border:0}
-          QMenu::separator{height:1px;background:rgba(255,255,255,24);margin:4px 8px}
-          QMenu::item{padding:8px 24px 8px 10px;margin:1px 2px;border-radius:4px;background:transparent}
-          QMenu::icon{padding-left:10px} QMenu::item:selected{background:rgba(255,255,255,22)}
-          QMenu::item:disabled{color:rgba(255,255,255,110)}""")
-        self.top = TitleBar(self.video, objectName="top")
+
+        self.top = TitleBar(self, objectName="top")
         head = QHBoxLayout(self.top); head.setContentsMargins(12, 0, 0, 0); head.setSpacing(0)
         self.title = Title("Photos")
         self.title.setFixedHeight(32)
@@ -850,46 +912,35 @@ class Window(QMainWindow):
         head.addWidget(self.title, 1, Qt.AlignTop)
         self.max_button = CaptionButton(MAX, self.maximize, "#4cc2ff")
         close = CaptionButton(CLOSE, self.close, "#ff4d57")
-        for w, name in ((CaptionButton(MIN, self.showMinimized, "#4cc2ff"), "win"), (self.max_button, "win"), (close, "close")):
+        for w, name in ((CaptionButton(MIN, self.showMinimized, "#4cc2ff"), "win"),
+                        (self.max_button, "win"), (close, "close")):
             w.setObjectName(name); w.setFixedSize(46, 32)
             head.addWidget(w, 0, Qt.AlignTop)
+        self.top.raise_()
+
         self.shown, self.last_cursor = False, QCursor.pos()
         self.inside = False
         self.video.viewport().setMouseTracking(True)
         self.edge_cursor = False
+
         self.open_button = QPushButton("Open image", self.video, clicked=self.pick, objectName="open")
         self.settings_button = QPushButton("Open settings", self.video, clicked=self.open_settings, objectName="open")
         self.open_button.setVisible(not path)
         self.settings_button.setVisible(not path)
+
         self.apply_theme()
         if path:
             self.open(Path(path).resolve(), launched=True)
         QTimer.singleShot(0, self._init_deferred)
 
     def _init_deferred(self):
-        """Create non-critical UI chrome, timers, and shortcuts after first frame."""
+        """Create non-critical animations, timers, and shortcuts after first frame."""
         if self._deferred_ready:
             return
         self._deferred_ready = True
-        self.bar = QFrame(self.video, objectName="bar")
-        col = QVBoxLayout(self.bar)
-        self.seek = TrimSlider(self)
-        col.addWidget(self.seek)
-        row = QHBoxLayout(); col.addLayout(row)
-        self.prev = button(PREV, lambda: self.step(-1))
-        self.play = button(PLAY, self.toggle)
-        self.next = button(NEXT, lambda: self.step(1))
-        for w in (self.prev, self.play, self.next):
-            row.addWidget(w)
-        self.info = QLabel(); row.addWidget(self.info, 1)
-        self.trim_buttons = [button("Set start", self.mark_a, False),
-                             button("Set end", self.mark_b, False), button(CUT, self.trim)]
-        for w in (*self.trim_buttons, button(FULL, self.fullscreen)):
-            row.addWidget(w)
-        for w in (self.top, self.bar):
-            anim = QPropertyAnimation(w, b"pos", self)
-            anim.setDuration(120); anim.setEasingCurve(QEasingCurve.OutCubic)
-            self.anims.append(anim)
+        anim = QPropertyAnimation(self.top, b"pos", self)
+        anim.setDuration(120); anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.anims.append(anim)
         self.pill = Pill(self.video)
         self.pill.setAttribute(Qt.WA_TransparentForMouseEvents)
         effect = QGraphicsOpacityEffect(self.pill); self.pill.setGraphicsEffect(effect)
@@ -901,21 +952,28 @@ class Window(QMainWindow):
         self.watch = QTimer(self, interval=30, timeout=self.watch_cursor); self.watch.start()
         QApplication.instance().installEventFilter(self)
         for key, fn in (("Left", lambda: self.step(-1)), ("Right", lambda: self.step(1)),
-                        ("Space", self.toggle), ("F", self.fullscreen), ("F11", self.fullscreen), ("Esc", self.showNormal),
-                        ("[", self.mark_a), ("]", self.mark_b),
+                        ("Space", lambda: self.video.m.toggle_pause()),
+                        ("F", self.fullscreen), ("F11", self.fullscreen),
+                        ("Esc", self._on_escape),
                         ("Ctrl+O", lambda: self.run(self.pick, "Open…")),
                         ("Ctrl+S", lambda: self.run(self.save_as, "Save as")),
                         ("Ctrl+P", lambda: self.run(self.print_, "Print")),
                         ("Ctrl+C", lambda: self.run(self.copy, "Copy")),
                         ("Ctrl+Shift+C", lambda: self.run(lambda: QApplication.clipboard().setText(f'"{self.path}"'), "Copy as path")),
+                        ("Ctrl+E", lambda: self.run(self.edit_image, "Edit")),
                         ("Ctrl+L", lambda: self.run(self.lock_screen, "Lock screen")),
                         ("Ctrl+B", lambda: self.run(self.wallpaper, "Background")),
                         ("Alt+Return", lambda: self.run(self.file_info, "File info")),
                         ("Delete", lambda: self.run(self.delete, "Delete"))):
             QShortcut(QKeySequence(key), self, activated=fn)
         self.idle = QTimer(self, singleShot=True, interval=2000, timeout=self.hide_bars)
-        self.tick = QTimer(self, interval=200, timeout=self.refresh); self.tick.start()
         self.place()
+
+    def _on_escape(self):
+        if self.stack.currentWidget() is self.settings_page:
+            self.close_settings()
+        else:
+            self.showNormal()
 
     def request_wallpaper(self, size):
         _load_wallpaper_async(size, lambda key, img: self._wall_ready.emit(key, img))
@@ -925,10 +983,16 @@ class Window(QMainWindow):
             _wall.clear()
             _wall[key] = QPixmap.fromImage(img)
             self.video.viewport().update()
+            self.settings_page.update()
 
     # ---- window frame ----
     def maximize(self):
         self.showNormal() if self.isMaximized() else self.showMaximized()
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QEvent.WindowStateChange and hasattr(self, "max_button"):
+            self.max_button.setText(RESTORE if self.isMaximized() else MAX)
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -939,18 +1003,19 @@ class Window(QMainWindow):
     def fit_window(self):
         """Shrink or grow the window to the photo so there is no frame around it."""
         m = self.video.m
-        if self.video_mode or not m.width or self.isMaximized() or self.isFullScreen():
+        if self.stack.currentWidget() is self.settings_page:
+            return
+        if not m.width or self.isMaximized() or self.isFullScreen():
             return
         screen = self.screen()
         area, g = screen.availableGeometry(), screen.geometry()
         most = min(area.width() * .85 / m.width, area.height() * .85 / m.height)
-        least = max(320 / m.width, 200 / m.height)  # room for the window buttons
+        least = max(320 / m.width, 200 / m.height)
         k = min(most, max(1.0, least))
         w, h = round(m.width * k), round(m.height * k)
         x = area.x() + (area.width() - w) // 2
         y = area.y() + (area.height() - h) // 2
         if sys.platform == "win32" and self.isVisible():
-            # size the whole window in physical pixels, as we removed its frame
             r = screen.devicePixelRatio()
             ctypes.windll.user32.SetWindowPos(wintypes.HWND(int(self.winId())), None,
                 g.x() + round((x - g.x()) * r), g.y() + round((y - g.y()) * r),
@@ -960,19 +1025,18 @@ class Window(QMainWindow):
 
     def acrylic(self):
         dwm, hwnd = ctypes.windll.dwmapi, wintypes.HWND(int(self.winId()))
-        # dark mode, rounded corners, no border line, Mica backdrop
-        for attr, value in ((20, 1), (33, 2), (34, -2), (38, 2)):
+        dark = 1 if load_prefs()["theme"] == "dark" else 0
+        for attr, value in ((20, dark), (33, 2), (34, -2), (38, 2)):
             v = ctypes.c_int(value)
             dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))
         margins = (ctypes.c_int * 4)(-1, -1, -1, -1)
         dwm.DwmExtendFrameIntoClientArea(hwnd, margins)
-        # recalculate the frame so the Windows title bar disappears
         ctypes.windll.user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x27)
 
     def nativeEvent(self, kind, message):
         if sys.platform == "win32":
             msg = wintypes.MSG.from_address(int(message))
-            if msg.message == 0x83 and msg.wParam:  # WM_NCCALCSIZE
+            if msg.message == 0x83 and msg.wParam:
                 user32 = ctypes.windll.user32
                 if user32.IsZoomed(msg.hWnd):
                     class MonitorInfo(ctypes.Structure):
@@ -991,7 +1055,6 @@ class Window(QMainWindow):
     def cursor_inside(self):
         if sys.platform != "win32":
             return self.frameGeometry().contains(QCursor.pos())
-        # ask Windows: Qt's frame size is wrong once the title bar is removed
         point, r = wintypes.POINT(), wintypes.RECT()
         ctypes.windll.user32.GetCursorPos(ctypes.byref(point))
         ctypes.windll.user32.GetWindowRect(wintypes.HWND(int(self.winId())), ctypes.byref(r))
@@ -1000,11 +1063,15 @@ class Window(QMainWindow):
     def watch_cursor(self):
         if not self.isVisible() or QApplication.mouseButtons() != Qt.NoButton:
             return
+        if self.stack.currentWidget() is self.settings_page:
+            if not self.shown:
+                self.slide(True)
+            return
         inside = (self.menu is not None and self.menu.isVisible()) or self.cursor_inside()
         if inside != self.inside:
             self.inside = inside
             self.slide(inside)
-            if inside:
+            if inside and self.idle is not None:
                 self.idle.start()
 
     def moveEvent(self, e):
@@ -1012,10 +1079,13 @@ class Window(QMainWindow):
         self.video.viewport().update()
 
     def hide_bars(self):
+        if self.stack.currentWidget() is self.settings_page:
+            return
         if not (self.isMaximized() or self.isFullScreen()) and self.cursor_inside():
             return
-        if self.bar.underMouse() or self.top.underMouse():
-            self.idle.start()
+        if self.top.underMouse():
+            if self.idle is not None:
+                self.idle.start()
         else:
             self.slide(False)
 
@@ -1047,22 +1117,12 @@ class Window(QMainWindow):
 
     # ---- files ----
     def open(self, path, launched=False):
-        # video is only handled when the app was launched with one ("Open with")
-        self.video_mode = launched and path.suffix.lower() in VIDEO
         self._scan_gen += 1
-        if self.video_mode:
-            self.files = [path]
-            self.i = 0
-            self.reload()
-        elif path.suffix.lower() in VIDEO:
-            return self.error("To play or trim a video, use Open with on the file.")
-        else:
-            # Show the requested image immediately; scan sibling files after first paint
-            self.files = [path]
-            self.i = 0
-            gen = self._scan_gen
-            self.reload()
-            QTimer.singleShot(0, lambda p=path, g=gen: self._scan_siblings(p, g))
+        self.files = [path]
+        self.i = 0
+        gen = self._scan_gen
+        self.reload()
+        QTimer.singleShot(0, lambda p=path, g=gen: self._scan_siblings(p, g))
 
     def _scan_siblings(self, path, gen):
         import threading
@@ -1098,7 +1158,6 @@ class Window(QMainWindow):
             return self.error(err)
         try:
             self.video.m.play(ready[3], ready)
-            self.video.m.pause = False
         except Exception as e:
             self.error(e)
         self.place()
@@ -1107,25 +1166,25 @@ class Window(QMainWindow):
     def reload(self):
         self._load_gen += 1
         if not self.path:
-            self.video.m.command("stop"); self.video.m.still.setPixmap(QPixmap())
+            self.video.m.stop()
+            self.video.m.still.setPixmap(QPixmap())
             self.open_button.setVisible(True)
             self.settings_button.setVisible(True)
             return
         self.open_button.setVisible(False)
         self.settings_button.setVisible(False)
-        self.a = self.b = None
         self.video.reset()
         path = self.path
-        self.setWindowTitle(path.name); self.title.setText(path.name)
+        self.setWindowTitle(path.name)
+        self.title.setText(path.name)
         ready = self.ahead.take(path)
         ext = path.suffix.lower()
-        if ready is None and ext not in VIDEO | ANIMATED:
+        if ready is None and ext not in ANIMATED:
             try:
                 large = ext in CONVERT or path.stat().st_size > 4 * 1024 * 1024
             except OSError:
                 large = False
             if large:
-                # Decode giant / converted images off the UI thread so the window appears immediately
                 gen = self._load_gen
                 cap = screen_cap(self.video)
                 import threading
@@ -1140,7 +1199,6 @@ class Window(QMainWindow):
                 return
         try:
             self.video.m.play(ready[3] if ready else str(decode(path)), ready)
-            self.video.m.pause = False
         except Exception as e:
             self.error(e)
         self.place()
@@ -1148,51 +1206,20 @@ class Window(QMainWindow):
 
     def prefetch(self):
         n = len(self.files)
-        if n > 1 and not self.video_mode:
+        if n > 1:
             near = {(self.i + d) % n for d in (1, 2, -1)} - {self.i}
             order = sorted(near, key=lambda j: (j - self.i) % n)
             self.ahead.want([self.files[j] for j in order], screen_cap(self.video))
 
-    def show_at(self, i):
-        self.i = i; self.reload()
-
     def step(self, d):
-        if self.files:
-            self.show_at((self.i + d) % len(self.files))
-
-    # ---- playback and overlay ----
-    def toggle(self):
-        self.video.m.pause = not self.video.m.pause
-
-    def scrub(self, v):
-        if self.video.m.duration:
-            self.video.m.command("seek", v / 10, "absolute-percent+exact")
+        if self.files and self.stack.currentWidget() is self.video:
+            self.i = (self.i + d) % len(self.files)
+            self.reload()
 
     def fullscreen(self):
         self.showNormal() if self.isFullScreen() else self.showFullScreen()
 
-    def refresh(self):
-        t, d = self.video.m.time_pos, self.video.m.duration
-        moving = bool(d and d > .1 and self.path and self.path.suffix.lower() in VIDEO | {".gif", ".webp"})
-        self.seek.setVisible(moving)
-        self.prev.setVisible(not self.video_mode); self.next.setVisible(not self.video_mode)
-        self.play.setVisible(moving)
-        self.play.setText(PLAY if self.video.m.pause else PAUSE)
-        for w in self.trim_buttons:
-            w.setVisible(self.video_mode)
-        self.max_button.setText(RESTORE if self.isMaximized() else MAX)
-        text = f"{self.i + 1}/{len(self.files)}" if self.files else ""
-        self.open_button.setVisible(not self.files)
-        self.settings_button.setVisible(not self.files)
-        if moving and t is not None:
-            if not self.seek.isSliderDown():
-                self.seek.setValue(int(t / d * 1000))
-            self.seek.update()
-            text += f"   {t:.1f}s / {d:.1f}s"
-        if self.a is not None or self.b is not None:
-            text += f"   trim {self.a or 0:.1f} to {self.b or d or 0:.1f}"
-        self.info.setText(text)
-
+    # ---- overlay ----
     def wake(self):
         if QCursor.pos() != self.last_cursor:
             self.last_cursor = QCursor.pos()
@@ -1204,14 +1231,14 @@ class Window(QMainWindow):
         if show == self.shown or not self._deferred_ready:
             return
         self.shown = show
-        h = self.video.height()
-        for anim, y in zip(self.anims, (0 if show else -52, h - 90 if show else h)):
-            anim.stop(); anim.setStartValue(anim.targetObject().pos())
-            anim.setEndValue(QPoint(0, y)); anim.start()
+        for anim in self.anims:
+            anim.stop()
+            anim.setStartValue(anim.targetObject().pos())
+            anim.setEndValue(QPoint(0, 0 if show else -52))
+            anim.start()
 
     def place_pill(self):
-        self.pill.move((self.video.width() - self.pill.width()) // 2,
-                       self.video.height() - (130 if self.video_mode else 64))
+        self.pill.move((self.video.width() - self.pill.width()) // 2, self.video.height() - 64)
 
     def toast(self, glyph, text):
         self._init_deferred()
@@ -1220,67 +1247,63 @@ class Window(QMainWindow):
         if self.pill.isHidden():
             self.pill.graphicsEffect().setOpacity(0)
             self.pill.show()
-        self.fade_to(1); self.pill_timer.start()
+        self.fade_to(1)
+        self.pill_timer.start()
 
     def fade_to(self, value):
         self.fade.stop()
         self.fade.setStartValue(self.pill.graphicsEffect().opacity())
-        self.fade.setEndValue(float(value)); self.fade.start()
+        self.fade.setEndValue(float(value))
+        self.fade.start()
 
     def place(self):
-        w, h = self.video.width(), self.video.height()
+        w, h = self.width(), self.height()
+        vw, vh = self.video.width(), self.video.height()
         ow, oh = self.open_button.sizeHint().width(), self.open_button.sizeHint().height()
         sw = self.settings_button.sizeHint().width()
         total_h = oh + 10 + self.settings_button.sizeHint().height()
-        top_y = (h - total_h) // 2
-        self.open_button.move((w - ow) // 2, top_y)
-        self.settings_button.move((w - sw) // 2, top_y + oh + 10)
+        top_y = (vh - total_h) // 2
+        self.open_button.move((vw - ow) // 2, top_y)
+        self.settings_button.move((vw - sw) // 2, top_y + oh + 10)
         self.top.setGeometry(0, 0 if self.shown else -52, w, 52)
-        if self.bar is not None:
-            self.bar.setVisible(self.video_mode)
-            self.bar.setGeometry(0, h - 90 if self.shown else h, w, 90)
+        self.top.raise_()
         if self.pill is not None and self.pill.isVisible():
             self.place_pill()
 
     def resizeEvent(self, e):
-        super().resizeEvent(e); self.place()
+        super().resizeEvent(e)
+        self.place()
 
-    # ---- trim ----
-    def mark_a(self): self.a = self.video.m.time_pos
-    def mark_b(self): self.b = self.video.m.time_pos
+    # ---- settings page ----
+    def open_settings(self):
+        self._init_deferred()
+        self.settings_page.ensure_built()
+        self.title.setText("Settings")
+        self.stack.setCurrentWidget(self.settings_page)
+        self.slide(True)
+        self.place()
 
-    def trim(self):
-        if not self.video_mode:
-            return
-        a, b = self.a or 0, self.b or self.video.m.duration
-        if not b or b <= a:
-            return self.error("The end must be after the start.")
-        out, _ = QFileDialog.getSaveFileName(self, "Save trimmed video",
-                 str(self.path.with_stem(self.path.stem + "_trim")))
-        if not out or Path(out).resolve() == self.path:
-            return
-        exact = QMessageBox.question(self, "Trim", "Exact cut? Yes re-encodes. No is fast "
-                "but cuts on keyframes.") == QMessageBox.Yes
-        cmd = ["ffmpeg", "-y", "-ss", str(a), "-i", str(self.path), "-t", str(b - a)]
-        cmd += [] if exact else ["-c", "copy"]
-        job = QProcess(self)
-        job.finished.connect(lambda code, _: self.toast("\ue73e", "Trimmed video saved")
-            if code == 0 else self.error("FFmpeg could not trim this file."))
-        job.errorOccurred.connect(lambda _: self.error("FFmpeg did not run. Is it on PATH?"))
-        job.start(cmd[0], cmd[1:] + [out])
+    def close_settings(self):
+        self.stack.setCurrentWidget(self.video)
+        name = self.path.name if self.path else "Photos"
+        self.title.setText(name)
+        self.setWindowTitle(name)
+        self.place()
 
-    # ---- menu ----
+    # ---- menu & theme ----
     def _ensure_menu(self):
         if self.menu is None:
             self.build_menu()
         return self.menu
 
     def build_menu(self):
+        dark = load_prefs()["theme"] == "dark"
+        icon_fg = "#ffffff" if dark else "#1b1b1b"
         self.menu = AcrylicMenu(self)
         def add(menu, text, fn):
             act = QAction(text, self)
             if text in ICONS:
-                act.setIcon(glyph_icon(chr(ICONS[text]), "#ff99a4" if text == "Delete" else "#ffffff"))
+                act.setIcon(glyph_icon(chr(ICONS[text]), "#ff99a4" if text == "Delete" else icon_fg))
             act.triggered.connect(lambda: self.run(fn, text))
             menu.addAction(act)
             return act
@@ -1296,11 +1319,11 @@ class Window(QMainWindow):
         add(self.menu, "Copy", self.copy)
         add(self.menu, "Copy as path", lambda: QApplication.clipboard().setText(f'"{self.path}"'))
         sub = AcrylicMenu("Set as", self.menu)
-        sub.setIcon(glyph_icon(chr(0xEB9F))); self.menu.addMenu(sub)
+        sub.setIcon(glyph_icon(chr(0xEB9F), icon_fg)); self.menu.addMenu(sub)
         add(sub, "Lock screen", self.lock_screen)
         add(sub, "Background", self.wallpaper)
         add(self.menu, "File info", self.file_info)
-        add(self.menu, "Resize image", self.resize_image)
+        add(self.menu, "Edit", self.edit_image)
         self.menu.addSeparator()
         add(self.menu, "Open with", open_with)
         add(self.menu, "Open in File Explorer", open_explorer)
@@ -1309,6 +1332,8 @@ class Window(QMainWindow):
         add(self.menu, "Delete", self.delete)
 
     def contextMenuEvent(self, e):
+        if self.stack.currentWidget() is self.settings_page:
+            return
         self._ensure_menu().popup(e.globalPos())
 
     def apply_theme(self):
@@ -1317,6 +1342,10 @@ class Window(QMainWindow):
         app = QApplication.instance()
         if hasattr(app.styleHints(), "setColorScheme"):
             app.styleHints().setColorScheme(Qt.ColorScheme.Dark if dark else Qt.ColorScheme.Light)
+        if sys.platform == "win32" and self.isVisible():
+            v = ctypes.c_int(1 if dark else 0)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                wintypes.HWND(int(self.winId())), 20, ctypes.byref(v), ctypes.sizeof(v))
         menu_text = "white" if dark else "#1b1b1b"
         menu_sep = "rgba(255,255,255,24)" if dark else "rgba(0,0,0,22)"
         menu_hover = "rgba(255,255,255,22)" if dark else "rgba(0,0,0,16)"
@@ -1333,153 +1362,21 @@ class Window(QMainWindow):
           #open{{background:{btn_bg};color:{btn_fg};border:1px solid {btn_bd};border-radius:8px;padding:8px 16px;font-size:13px}}
           #open:hover{{background:{btn_hv};color:{btn_fg}}}
           QDialog{{background:{dlg_bg}}} QDialog QLabel{{color:{btn_fg};font-size:13px}}
-          QDialog QPushButton,QDialog QSpinBox,QDialog QComboBox{{background:{btn_bg};color:{btn_fg};border:1px solid {btn_bd};border-radius:4px;padding:6px 14px;font-size:13px}}
+          QDialog QPushButton,QDialog QSpinBox,QDialog QComboBox{{background:{btn_bg};color:{btn_fg};border:1px solid {btn_bd};border-radius:6px;padding:6px 14px;font-size:13px}}
           QDialog QPushButton:hover,QDialog QComboBox:hover{{background:{btn_hv}}} QDialog QPushButton:default{{border-color:#4cc2ff}}
           QPushButton#win,QPushButton#close{{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-size:10px;color:white;border:0;padding:0;background:transparent}}
           QPushButton#win:hover{{color:#4cc2ff;background:transparent}}
           QPushButton#close:hover{{color:#ff4d57;background:transparent}}
-          #top QLabel{{font-size:12px}}
-          #bar{{background:rgba(0,0,0,170)}} #bar QLabel,#top QLabel{{color:white}}
-          #top{{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(0,0,0,170),stop:1 rgba(0,0,0,0))}}
-          QPushButton#icon{{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-size:14px;padding:8px 14px}}
-          QPushButton{{color:white;background:none;border:0;padding:6px 10px;font-size:15px}}
-          QPushButton:hover{{color:#4cc2ff}}
-          QSlider::groove:horizontal{{height:3px;background:#666}}
-          QSlider::sub-page:horizontal{{background:#4cc2ff}}
-          QSlider::handle:horizontal{{width:12px;margin:-5px 0;border-radius:6px;background:white}}
+          #top QLabel{{font-size:12px;color:white}}
+          #top{{background:transparent}}
           QMenu{{background:transparent;color:{menu_text};padding:4px;border:0}}
           QMenu::separator{{height:1px;background:{menu_sep};margin:4px 8px}}
           QMenu::item{{padding:8px 24px 8px 10px;margin:1px 2px;border-radius:4px;background:transparent}}
           QMenu::icon{{padding-left:10px}} QMenu::item:selected{{background:{menu_hover}}}
           QMenu::item:disabled{{color:{menu_dis}}}""")
-        if self.menu is not None:
-            self.menu = None
+        self.menu = None
         self.video.viewport().update()
-
-    def open_settings(self):
-        from PySide6.QtWidgets import QComboBox, QDialog
-        prefs = load_prefs()
-        dlg = QDialog(self)
-        dlg.setWindowTitle("Settings")
-        dlg.resize(560, 420)
-        dark = prefs["theme"] == "dark"
-
-        def card_style(is_dark):
-            bg = "#2b2b2b" if is_dark else "#ffffff"
-            bd = "#383838" if is_dark else "#e5e5e5"
-            fg = "#ffffff" if is_dark else "#1b1b1b"
-            sub = "#b5b5b5" if is_dark else "#5f5f5f"
-            acc = "#4cc2ff" if is_dark else "#0067c0"
-            return bg, bd, fg, sub, acc
-
-        def make_card(glyph, title, subtitle, control):
-            c = QFrame(dlg)
-            c.setObjectName("card")
-            ly = QHBoxLayout(c)
-            ly.setContentsMargins(16, 14, 16, 14)
-            ly.setSpacing(14)
-            ic = QLabel(glyph)
-            ic.setObjectName("card_icon")
-            ic.setFixedWidth(24)
-            ic.setAlignment(Qt.AlignCenter)
-            ly.addWidget(ic)
-            txt = QVBoxLayout()
-            txt.setSpacing(2)
-            t = QLabel(title); t.setObjectName("card_title")
-            s = QLabel(subtitle); s.setObjectName("card_sub")
-            s.setWordWrap(True)
-            txt.addWidget(t); txt.addWidget(s)
-            ly.addLayout(txt, 1)
-            if control is not None:
-                ly.addWidget(control)
-            return c
-
-        root = QVBoxLayout(dlg)
-        root.setContentsMargins(24, 22, 24, 22)
-        root.setSpacing(12)
-
-        header = QLabel("\uE713  Settings")
-        header.setObjectName("header")
-        root.addWidget(header)
-
-        sec1 = QLabel("Personalization"); sec1.setObjectName("sec")
-        root.addWidget(sec1)
-
-        theme_box = QComboBox()
-        theme_box.addItems(["Dark", "Light"])
-        theme_box.setCurrentText("Dark" if dark else "Light")
-        theme_box.setFixedWidth(110)
-
-        trans_btn = QPushButton("On" if prefs["transparency"] else "Off")
-        trans_btn.setCheckable(True)
-        trans_btn.setChecked(prefs["transparency"])
-        trans_btn.setObjectName("toggle")
-        trans_btn.setFixedWidth(74)
-
-        root.addWidget(make_card("\uE790", "Theme", "Choose light or dark mode for the viewer", theme_box))
-        root.addWidget(make_card("\uE706", "Transparency", "Enable Mica backdrop and Acrylic menus", trans_btn))
-
-        sec2 = QLabel("About"); sec2.setObjectName("sec")
-        root.addWidget(sec2)
-
-        about = QFrame(dlg)
-        about.setObjectName("card")
-        aly = QVBoxLayout(about)
-        aly.setContentsMargins(16, 14, 16, 14)
-        aly.setSpacing(6)
-        top_row = QHBoxLayout()
-        app_lbl = QLabel("Viewer"); app_lbl.setObjectName("card_title")
-        ver_lbl = QLabel(f"Version {app_version()}"); ver_lbl.setObjectName("card_sub")
-        top_row.addWidget(app_lbl, 1); top_row.addWidget(ver_lbl)
-        aly.addLayout(top_row)
-        creator = QLabel("Created by vuieee"); creator.setObjectName("card_sub")
-        aly.addWidget(creator)
-        gh = QLabel()
-        gh.setOpenExternalLinks(True)
-        gh.setObjectName("links")
-        aly.addWidget(gh)
-        root.addWidget(about)
-        root.addStretch(1)
-
-        def restyle():
-            is_dark = prefs["theme"] == "dark"
-            bg, bd, fg, sub, acc = card_style(is_dark)
-            dlg_bg = "#202020" if is_dark else "#f3f3f3"
-            t_on = prefs["transparency"]
-            dlg.setStyleSheet(f"""
-              QDialog{{background:{dlg_bg}}}
-              QLabel#header{{font-family:"Segoe Fluent Icons","Segoe UI Variable Display","Segoe UI";font-size:20px;font-weight:600;color:{fg};padding-bottom:6px}}
-              QLabel#sec{{font-size:13px;font-weight:600;color:{fg};padding-top:6px}}
-              QFrame#card{{background:{bg};border:1px solid {bd};border-radius:8px}}
-              QLabel#card_icon{{font-family:"Segoe Fluent Icons";font-size:16px;color:{fg};background:transparent}}
-              QLabel#card_title{{font-size:13px;font-weight:600;color:{fg};background:transparent}}
-              QLabel#card_sub{{font-size:12px;color:{sub};background:transparent}}
-              QLabel#links a{{color:{acc};text-decoration:none}}
-              QPushButton#toggle{{background:{acc if t_on else bg};color:{"#000000" if (t_on and is_dark) else ("#ffffff" if t_on else fg)};border:1px solid {acc if t_on else bd};border-radius:14px;padding:4px 12px;font-size:12px;font-weight:600}}
-            """)
-            gh.setText(
-                f'<a style="color:{acc};text-decoration:none" href="https://github.com/vuieee/image-viewer">GitHub repository</a>'
-                f'<span style="color:{sub}"> &nbsp;&middot;&nbsp; </span>'
-                f'<a style="color:{acc};text-decoration:none" href="https://github.com/vuieee/image-viewer/issues">Report an issue</a>'
-            )
-
-        def on_theme(text):
-            prefs["theme"] = text.lower()
-            save_prefs(prefs)
-            self.apply_theme()
-            restyle()
-
-        def on_trans(checked):
-            prefs["transparency"] = bool(checked)
-            trans_btn.setText("On" if checked else "Off")
-            save_prefs(prefs)
-            self.apply_theme()
-            restyle()
-
-        theme_box.currentTextChanged.connect(on_theme)
-        trans_btn.toggled.connect(on_trans)
-        restyle()
-        dlg.exec()
+        self.settings_page.update()
 
     def run(self, fn, name):
         if not self.path and name not in ("Open…", "Settings"):
@@ -1497,16 +1394,17 @@ class Window(QMainWindow):
         QMessageBox.warning(self, "Viewer", str(msg))
 
     def pick(self):
-        images = " ".join(f"*{x}" for x in sorted(MEDIA - VIDEO))
+        images = " ".join(f"*{x}" for x in sorted(MEDIA))
         f, _ = QFileDialog.getOpenFileName(self, "Open image", "", f"Images ({images})")
         if f:
+            self.close_settings()
             self.open(Path(f).resolve())
 
     def still(self):
-        """Current picture; for videos and GIFs, the current frame."""
-        if self.path.suffix.lower() in VIDEO | {".gif"}:
+        """Current picture; for animated GIFs, the current frame."""
+        if self.path.suffix.lower() == ".gif":
             out = tmp_dir() / "frame.png"
-            self.video.m.command("screenshot-to-file", str(out), "video")
+            self.video.m.movie.currentImage().save(str(out))
             return out
         return decode(self.path)
 
@@ -1540,7 +1438,6 @@ class Window(QMainWindow):
     def picture_for_windows(self):
         if self.path.suffix.lower() in {".jpg", ".jpeg", ".jfif", ".png", ".bmp"}:
             return str(self.path)
-        # Windows cannot use this format, so keep one hidden converted file
         Image, _ = pil()
         out = Path(os.environ.get("LOCALAPPDATA") or tmp_dir()) / "Viewer" / "wallpaper.png"
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -1563,7 +1460,7 @@ class Window(QMainWindow):
 
     def real_size(self):
         m = self.video.m
-        if self.path.suffix.lower() not in VIDEO and m.movie is None and m.real.isValid():
+        if m.movie is None and m.real.isValid():
             return f"{m.real.width()} × {m.real.height()}"
         return f"{m.width} × {m.height}"
 
@@ -1573,31 +1470,151 @@ class Window(QMainWindow):
             f"{self.path}\n{self.real_size()}\n{s.st_size / 1048576:.2f} MB\n"
             f"Modified {QDateTime.fromSecsSinceEpoch(int(s.st_mtime)).toString('yyyy-MM-dd HH:mm')}")
 
-    def resize_image(self):
+    def edit_image(self):
+        """Edit dialog: rotate, flip, aspect-ratio crop presets, and resize."""
+        if self.path.suffix.lower() == ".gif":
+            return self.error("Editing works on still images only.")
+        from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QListView, QSpinBox
         Image, _ = pil()
-        if self.path.suffix.lower() in VIDEO | {".gif"}:
-            return self.error("Resize works on still images only.")
-        img = Image.open(decode(self.path))
-        w, ok = QInputDialog.getInt(self, "Resize image", "New width in pixels", img.width, 1, 30000)
-        if not ok:
+        src = Image.open(decode(self.path)).convert("RGBA")
+        state = {"rot": 0, "fh": False, "fv": False, "preset": "Original"}
+        presets = {"Original": None, "1:1": 1.0, "4:3": 4 / 3, "3:2": 3 / 2, "16:9": 16 / 9, "9:16": 9 / 16}
+
+        def apply_ops(im):
+            if state["rot"]:
+                im = im.rotate(-state["rot"], expand=True)
+            if state["fh"]:
+                im = im.transpose(Image.FLIP_LEFT_RIGHT)
+            if state["fv"]:
+                im = im.transpose(Image.FLIP_TOP_BOTTOM)
+            ratio = presets.get(state["preset"])
+            if ratio:
+                iw, ih = im.size
+                cur = iw / ih
+                if cur > ratio:
+                    nw = max(1, round(ih * ratio))
+                    x = (iw - nw) // 2
+                    im = im.crop((x, 0, x + nw, ih))
+                else:
+                    nh = max(1, round(iw / ratio))
+                    y = (ih - nh) // 2
+                    im = im.crop((0, y, iw, y + nh))
+            return im
+
+        def to_qpix(im):
+            raw = im.tobytes("raw", "RGBA")
+            qi = QImage(raw, im.width, im.height, im.width * 4, QImage.Format_RGBA8888)
+            return QPixmap.fromImage(qi.copy())
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Edit image")
+        dlg.resize(680, 520)
+        ly = QVBoxLayout(dlg)
+        ly.setContentsMargins(20, 18, 20, 18)
+        ly.setSpacing(12)
+
+        preview = QLabel(dlg)
+        preview.setAlignment(Qt.AlignCenter)
+        preview.setMinimumHeight(280)
+        ly.addWidget(preview, 1)
+
+        # Rotate / Flip / Preset row
+        ops = QHBoxLayout(); ops.setSpacing(8)
+        rl = QPushButton("Rotate left")
+        rr = QPushButton("Rotate right")
+        fh = QPushButton("Flip H")
+        fv = QPushButton("Flip V")
+        preset_box = QComboBox()
+        preset_box.setView(QListView())
+        preset_box.addItems(list(presets.keys()))
+        preset_box.setMaxVisibleItems(len(presets))
+        preset_box.view().setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        for b in (rl, rr, fh, fv, preset_box):
+            ops.addWidget(b)
+        ly.addLayout(ops)
+
+        # Resize row
+        dims = QHBoxLayout(); dims.setSpacing(10)
+        dims.addWidget(QLabel("Width"))
+        w_spin = QSpinBox(); w_spin.setRange(1, 30000)
+        dims.addWidget(w_spin)
+        dims.addWidget(QLabel("Height"))
+        h_spin = QSpinBox(); h_spin.setRange(1, 30000)
+        dims.addWidget(h_spin)
+        lock = QCheckBox("Lock ratio"); lock.setChecked(True)
+        dims.addWidget(lock)
+        dims.addStretch(1)
+        ly.addLayout(dims)
+
+        # Action row
+        acts = QHBoxLayout()
+        acts.addStretch(1)
+        cancel_btn = QPushButton("Cancel")
+        save_btn = QPushButton("Save copy"); save_btn.setDefault(True)
+        acts.addWidget(cancel_btn); acts.addWidget(save_btn)
+        ly.addLayout(acts)
+
+        def refresh(update_dims=True):
+            im = apply_ops(src)
+            if update_dims:
+                w_spin.blockSignals(True); h_spin.blockSignals(True)
+                w_spin.setValue(im.width); h_spin.setValue(im.height)
+                w_spin.blockSignals(False); h_spin.blockSignals(False)
+            thumb = im.copy()
+            thumb.thumbnail((620, 320))
+            preview.setPixmap(to_qpix(thumb))
+
+        def on_w(val):
+            if lock.isChecked():
+                im = apply_ops(src)
+                h_spin.blockSignals(True)
+                h_spin.setValue(max(1, round(im.height * val / max(1, im.width))))
+                h_spin.blockSignals(False)
+
+        def on_h(val):
+            if lock.isChecked():
+                im = apply_ops(src)
+                w_spin.blockSignals(True)
+                w_spin.setValue(max(1, round(im.width * val / max(1, im.height))))
+                w_spin.blockSignals(False)
+
+        rl.clicked.connect(lambda: (state.__setitem__("rot", (state["rot"] - 90) % 360), refresh()))
+        rr.clicked.connect(lambda: (state.__setitem__("rot", (state["rot"] + 90) % 360), refresh()))
+        fh.clicked.connect(lambda: (state.__setitem__("fh", not state["fh"]), refresh()))
+        fv.clicked.connect(lambda: (state.__setitem__("fv", not state["fv"]), refresh()))
+        preset_box.currentTextChanged.connect(lambda t: (state.__setitem__("preset", t), refresh()))
+        w_spin.valueChanged.connect(on_w)
+        h_spin.valueChanged.connect(on_h)
+        cancel_btn.clicked.connect(dlg.reject)
+        save_btn.clicked.connect(dlg.accept)
+        refresh()
+
+        if dlg.exec() != QDialog.Accepted:
             return
-        f, _ = QFileDialog.getSaveFileName(self, "Save resized copy",
-               str(self.path.with_name(self.path.stem + "_resized.png")))
+        out = apply_ops(src)
+        tw, th = w_spin.value(), h_spin.value()
+        if (tw, th) != out.size:
+            out = out.resize((tw, th), Image.Resampling.LANCZOS)
+        f, _ = QFileDialog.getSaveFileName(
+            self, "Save edited copy", str(self.path.with_name(self.path.stem + "_edited.png")))
         if f:
-            img.resize((w, max(1, round(img.height * w / img.width)))).save(f)
+            if Path(f).suffix.lower() in (".jpg", ".jpeg", ".bmp"):
+                out = out.convert("RGB")
+            out.save(f)
+            self.toast("\ue73e", "Edited copy saved")
 
     def delete(self):
         if QMessageBox.question(self, "Delete", f"Move {self.path.name} to the Recycle Bin?") != QMessageBox.Yes:
             return
         from send2trash import send2trash
-        self.video.m.command("stop")
+        self.video.m.stop()
         send2trash(str(self.path))
         del self.files[self.i]
         self.i = min(self.i, max(0, len(self.files) - 1))
         self.reload()
 
     def closeEvent(self, e):
-        self.video.m.command("stop")
+        self.video.m.stop()
         self.hide()
         self.ahead.shutdown()
         if _TMP is not None:
@@ -1607,8 +1624,6 @@ class Window(QMainWindow):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
-    if hasattr(app.styleHints(), "setColorScheme"):
-        app.styleHints().setColorScheme(Qt.ColorScheme.Dark)
     if sys.platform == "win32":
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("vuieee.Viewer")
     app.setWindowIcon(QIcon(str(Path(getattr(sys, "_MEIPASS", HERE)) / "viewer.ico")))

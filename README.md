@@ -9,10 +9,11 @@
 
 ![Viewer showing a sample image](assets/viewerdisplaying.png)
 
-# In Development
+# Features
 
-- A minimal, borderless image viewer with Mica, smooth zoom and a clean right-click menu.
-- Video playback and trimming when a video is opened with the app. Trimming needs [FFmpeg](https://ffmpeg.org/) on your PATH.
+- A minimal, borderless Windows 11 image viewer with Mica backdrop, native Acrylic right-click menu, smooth zoom, and animated GIF support.
+- Built-in **Edit** dialog (rotate, flip, resize, and aspect-ratio crop presets like `1:1`, `4:3`, `3:2`, `16:9`, `9:16`).
+- In-window **Settings** page with Dark/Light mode and Transparency toggle.
 
 # Installation
 
