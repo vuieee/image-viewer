@@ -17,7 +17,9 @@
 
 # Installation
 
-**[Download ViewerSetup.exe](https://github.com/vuieee/image-viewer/releases/latest/download/ViewerSetup.exe)**, or pick a version from the [Releases page](https://github.com/vuieee/image-viewer/releases).
+[![Get it from Microsoft](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9NJQLTV53NDX)
+
+Install directly from the **[Microsoft Store](https://apps.microsoft.com/detail/9NJQLTV53NDX)** *(recommended — auto-updates and Microsoft code-signed)*, or **[download ViewerSetup.exe](https://github.com/vuieee/image-viewer/releases/latest/download/ViewerSetup.exe)** from the [Releases page](https://github.com/vuieee/image-viewer/releases).
 
 The setup is not code-signed, so Windows may warn you. Click **More info**, then **Run anyway**.
 

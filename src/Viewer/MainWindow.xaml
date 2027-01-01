@@ -112,16 +112,16 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
-            <StackPanel Orientation="Horizontal" Margin="20,40,24,10" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" Margin="20,34,24,6" VerticalAlignment="Center">
                 <Button x:Name="SettingsBackBtn" Content="&#xE72B;" Click="CloseSettings_Click"
                         Width="36" Height="36" Style="{DynamicResource IconBtnStyle}" ToolTip="Back" />
-                <TextBlock x:Name="SettingsHeader" Text="Settings" FontSize="24" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center" />
+                <TextBlock x:Name="SettingsHeader" Text="Settings" FontSize="22" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center" />
             </StackPanel>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel MaxWidth="720" Margin="24,8,24,24" HorizontalAlignment="Stretch">
-                    <TextBlock x:Name="SecPersonalization" Text="Personalization" FontSize="13" FontWeight="SemiBold" Margin="2,4,0,8" />
+                <StackPanel MaxWidth="720" Margin="24,4,24,18" HorizontalAlignment="Stretch">
+                    <TextBlock x:Name="SecPersonalization" Text="Personalization" FontSize="13" FontWeight="SemiBold" Margin="2,2,0,6" />
 
-                    <Border x:Name="CardTheme" Style="{DynamicResource FluentCardStyle}" Margin="0,0,0,8">
+                    <Border x:Name="CardTheme" Style="{DynamicResource FluentCardStyle}" Margin="0,0,0,6" Padding="16,10,16,10">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="32" />
@@ -141,7 +141,7 @@
                         </Grid>
                     </Border>
 
-                    <Border x:Name="CardFont" Style="{DynamicResource FluentCardStyle}" Margin="0,0,0,8">
+                    <Border x:Name="CardFont" Style="{DynamicResource FluentCardStyle}" Margin="0,0,0,6" Padding="16,10,16,10">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="32" />
@@ -165,7 +165,7 @@
                         </Grid>
                     </Border>
 
-                    <Border x:Name="CardTitleMode" Style="{DynamicResource FluentCardStyle}" Margin="0,0,0,8">
+                    <Border x:Name="CardTitleMode" Style="{DynamicResource FluentCardStyle}" Margin="0,0,0,6" Padding="16,10,16,10">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="32" />
@@ -186,7 +186,7 @@
                         </Grid>
                     </Border>
 
-                    <Border x:Name="CardTrans" Style="{DynamicResource FluentCardStyle}" Margin="0,0,0,8">
+                    <Border x:Name="CardTrans" Style="{DynamicResource FluentCardStyle}" Margin="0,0,0,6" Padding="16,10,16,10">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="32" />
@@ -205,7 +205,7 @@
                         </Grid>
                     </Border>
 
-                    <Border x:Name="CardConfirmDel" Style="{DynamicResource FluentCardStyle}" Margin="0,0,0,16">
+                    <Border x:Name="CardConfirmDel" Style="{DynamicResource FluentCardStyle}" Margin="0,0,0,6" Padding="16,10,16,10">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="32" />
@@ -224,8 +224,24 @@
                         </Grid>
                     </Border>
 
-                    <TextBlock Text="About" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource FgBrush}" Margin="2,4,0,8" />
-                    <Border Style="{DynamicResource FluentCardStyle}">
+                    <Border x:Name="CardDefaultApp" Style="{DynamicResource FluentCardStyle}" Margin="0,0,0,12" Padding="16,10,16,10">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="32" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xEB9F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource FgBrush}" />
+                            <StackPanel Grid.Column="1" Margin="10,0,12,0" VerticalAlignment="Center">
+                                <TextBlock Text="Default image viewer" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource FgBrush}" />
+                                <TextBlock Text="Open Windows Default apps to set Viewer for your image types" FontSize="12" Foreground="{DynamicResource SubBrush}" />
+                            </StackPanel>
+                            <Button Grid.Column="2" Content="Set as default" Click="SetDefaultApp_Click" Style="{DynamicResource SecondaryBtnStyle}" Padding="12,6" VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+
+                    <TextBlock Text="About" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource FgBrush}" Margin="2,2,0,6" />
+                    <Border Style="{DynamicResource FluentCardStyle}" Padding="16,10,16,10">
                         <StackPanel>
                             <Grid>
                                 <TextBlock Text="Viewer" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource FgBrush}" />
@@ -279,7 +295,7 @@
             </Grid>
 
             <!-- Interactive crop preview with draggable white corner brackets -->
-            <Grid x:Name="CropHost" Grid.Row="1" Margin="28,8,28,8" ClipToBounds="True"
+            <Grid x:Name="CropHost" Grid.Row="1" Margin="28,8,28,8" ClipToBounds="False"
                   Background="Transparent"
                   MouseLeftButtonDown="Crop_MouseDown"
                   MouseMove="Crop_MouseMove"

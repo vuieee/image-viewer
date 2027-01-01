@@ -31,7 +31,7 @@
       <uap:VisualElements
         DisplayName="Viewer by vuieee"
         Description="Minimal Windows 11 image viewer"
-        BackgroundColor="#202020"
+        BackgroundColor="transparent"
         Square150x150Logo="StoreAssets\Square150x150Logo.png"
         Square44x44Logo="StoreAssets\Square44x44Logo.png">
         <uap:DefaultTile

@@ -129,6 +129,9 @@ public partial class MainWindow : Window
                     NativeMethods.CycleMica(this, AppPrefs.Current.Theme == "dark");
                 else
                     NativeMethods.ApplyMica(this, AppPrefs.Current.Theme == "dark", false);
+
+                if (AppPrefs.Current.AskDefaultApp && !NativeMethods.IsDefaultImageViewer())
+                    ShowDefaultAppPrompt();
             }, DispatcherPriority.ApplicationIdle);
         };
         ApplyTheme(includeNativeMica: false);
@@ -1182,6 +1185,42 @@ public partial class MainWindow : Window
         miTpl.Triggers.Add(miDis);
         miStyle.Setters.Add(new Setter(Control.TemplateProperty, miTpl));
         Resources[typeof(MenuItem)] = miStyle;
+
+        // Sleek 6px Fluent pill ScrollBar (replaces default bright white Aero scrollbar)
+        string thumbHex = dark ? "#5FFFFFFF" : "#5A000000";
+        string thumbHoverHex = dark ? "#91FFFFFF" : "#87000000";
+        string sbXaml = $@"
+<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='ScrollBar'>
+  <Setter Property='Width' Value='8'/>
+  <Setter Property='MinWidth' Value='8'/>
+  <Setter Property='Background' Value='Transparent'/>
+  <Setter Property='Template'>
+    <Setter.Value>
+      <ControlTemplate TargetType='ScrollBar'>
+        <Grid Background='Transparent'>
+          <Track Name='PART_Track' IsDirectionReversed='True'>
+            <Track.Thumb>
+              <Thumb>
+                <Thumb.Template>
+                  <ControlTemplate TargetType='Thumb'>
+                    <Border Name='Tb' Background='{thumbHex}' CornerRadius='3' Margin='1,2,1,2'/>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property='IsMouseOver' Value='True'>
+                        <Setter TargetName='Tb' Property='Background' Value='{thumbHoverHex}'/>
+                      </Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </Thumb.Template>
+              </Thumb>
+            </Track.Thumb>
+          </Track>
+        </Grid>
+      </ControlTemplate>
+    </Setter.Value>
+  </Setter>
+</Style>";
+        Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] =
+            (Style)System.Windows.Markup.XamlReader.Parse(sbXaml);
     }
 
     // ---- Window Hook (keep maximize above taskbar) ----
@@ -1617,6 +1656,106 @@ public partial class MainWindow : Window
         AppPrefs.Current.Save();
     }
 
+    private void SetDefaultApp_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Viewer");
+        }
+    }
+
+    private void ShowDefaultAppPrompt()
+    {
+        bool dark = AppPrefs.Current.Theme == "dark";
+        bool trans = AppPrefs.Current.Transparency;
+
+        var dlg = new Window
+        {
+            Owner = this,
+            Title = "Set default viewer",
+            Width = 420,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = Brushes.Transparent,
+            ResizeMode = ResizeMode.NoResize,
+            Icon = Icon
+        };
+        dlg.SourceInitialized += (_, _) =>
+        {
+            NativeMethods.InitWindowFrame(dlg);
+            NativeMethods.ApplyMica(dlg, dark, trans);
+        };
+
+        var panel = new StackPanel { Margin = new Thickness(22, 18, 22, 18) };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Make Viewer your default image viewer?",
+            FontSize = 15,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)Resources["FgBrush"],
+            TextWrapping = TextWrapping.Wrap
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Windows will open Default apps so you can choose Viewer for your image types. You can change this anytime in Settings.",
+            FontSize = 12.5,
+            Foreground = (Brush)Resources["SubBrush"],
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 8, 0, 14)
+        });
+
+        var dontAsk = new CheckBox
+        {
+            Content = "Don't ask again",
+            Style = (Style)Resources["FluentCheckStyle"],
+            Margin = new Thickness(0, 0, 0, 16)
+        };
+        panel.Children.Add(dontAsk);
+
+        var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var openBtn = new Button
+        {
+            Content = "Open Default apps",
+            Style = (Style)Resources["PrimaryBtnStyle"],
+            Margin = new Thickness(0, 0, 8, 0)
+        };
+        openBtn.Click += (_, _) =>
+        {
+            if (dontAsk.IsChecked == true)
+            {
+                AppPrefs.Current.AskDefaultApp = false;
+                AppPrefs.Current.Save();
+            }
+            dlg.Close();
+            SetDefaultApp_Click(this, new RoutedEventArgs());
+        };
+        var skipBtn = new Button
+        {
+            Content = "Not now",
+            IsCancel = true,
+            Style = (Style)Resources["SecondaryBtnStyle"]
+        };
+        skipBtn.Click += (_, _) =>
+        {
+            if (dontAsk.IsChecked == true)
+            {
+                AppPrefs.Current.AskDefaultApp = false;
+                AppPrefs.Current.Save();
+            }
+            dlg.Close();
+        };
+        btns.Children.Add(openBtn);
+        btns.Children.Add(skipBtn);
+        panel.Children.Add(btns);
+
+        dlg.Content = panel;
+        dlg.ShowDialog();
+    }
+
     private void Hyperlink_RequestNavigate(object sender, RequestNavigateEventArgs e)
     {
         Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
@@ -1777,10 +1916,13 @@ public partial class MainWindow : Window
         }
 
         double bl = Math.Min(22, Math.Min(cw, ch) * 0.22);
-        CornerTL.Data = Geometry.Parse($"M {cx},{cy + bl} L {cx},{cy} L {cx + bl},{cy}");
-        CornerTR.Data = Geometry.Parse($"M {cx + cw - bl},{cy} L {cx + cw},{cy} L {cx + cw},{cy + bl}");
-        CornerBL.Data = Geometry.Parse($"M {cx},{cy + ch - bl} L {cx},{cy + ch} L {cx + bl},{cy + ch}");
-        CornerBR.Data = Geometry.Parse($"M {cx + cw - bl},{cy + ch} L {cx + cw},{cy + ch} L {cx + cw},{cy + ch - bl}");
+        const double inset = 1.5; // half of 3px stroke so brackets never clip outside image edges
+        double lx = cx + inset, rx = cx + cw - inset;
+        double ty = cy + inset, by = cy + ch - inset;
+        CornerTL.Data = Geometry.Parse($"M {lx},{ty + bl} L {lx},{ty} L {lx + bl},{ty}");
+        CornerTR.Data = Geometry.Parse($"M {rx - bl},{ty} L {rx},{ty} L {rx},{ty + bl}");
+        CornerBL.Data = Geometry.Parse($"M {lx},{by - bl} L {lx},{by} L {lx + bl},{by}");
+        CornerBR.Data = Geometry.Parse($"M {rx - bl},{by} L {rx},{by} L {rx},{by - bl}");
     }
 
     private void Crop_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateCropVisuals();

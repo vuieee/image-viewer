@@ -18,6 +18,7 @@ public sealed class AppPrefs
     public string LastDir { get; set; } = "";
     public string FontFamily { get; set; } = ""; // "" = System default (SystemFonts.MessageFontFamily)
     public string TitleMode { get; set; } = "minimal"; // "minimal" | "full" | "app"
+    public bool AskDefaultApp { get; set; } = true;
 
     private static readonly string PrefsPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -163,6 +164,27 @@ public static class NativeMethods
 
     public static bool SetWallpaper(string path) =>
         SystemParametersInfoW(20, 0, path, 3);
+
+    public static bool IsDefaultImageViewer()
+    {
+        try
+        {
+            foreach (string ext in new[] { ".jpg", ".png" })
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                    $@"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\UserChoice");
+                string? progId = key?.GetValue("ProgId") as string;
+                if (progId is not null &&
+                    (progId.Contains("Viewer.File", StringComparison.OrdinalIgnoreCase) ||
+                     progId.Contains("vuieee.Viewerbyvuieee", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return true;
+                }
+            }
+        }
+        catch { }
+        return false;
+    }
 
     public const int WM_GETMINMAXINFO = 0x0024;
     private const uint MONITOR_DEFAULTTONEAREST = 2;
