@@ -1,14 +1,6 @@
 # Image Viewer for Windows
 
-<p>
-  <a href="https://apps.microsoft.com/detail/9NJQLTV53NDX">
-    <img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get it from Microsoft" height="44" />
-  </a>
-  &nbsp;
-  <a href="https://github.com/sponsors/vuieee">
-    <img src="assets/github-sponsors-badge.svg" alt="Sponsor on GitHub Sponsors" height="44" />
-  </a>
-</p>
+[![Get it from Microsoft](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9NJQLTV53NDX)
 
 > [!NOTE]
 > This is an early personal project for Windows 11. Expect rough edges.
@@ -35,7 +27,9 @@ After installing, choose Viewer for your image types in **Settings > Apps > Defa
 
 ## Support
 
-If you find Image Viewer helpful, please consider giving it a ⭐️ to show your support!
+If you find Image Viewer helpful, please consider giving it a ⭐️ or sponsoring development:
+
+[![Sponsor on GitHub Sponsors](assets/github-sponsors-badge.svg)](https://github.com/sponsors/vuieee)
 
 ## Contributing
 
