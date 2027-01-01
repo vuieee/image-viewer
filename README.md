@@ -1,7 +1,14 @@
 # Image Viewer for Windows
 
-[![Get it from Microsoft](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9NJQLTV53NDX)
-[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/vuieee)
+<p>
+  <a href="https://apps.microsoft.com/detail/9NJQLTV53NDX">
+    <img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get it from Microsoft" height="44" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/sponsors/vuieee">
+    <img src="assets/github-sponsors-badge.svg" alt="Sponsor on GitHub Sponsors" height="44" />
+  </a>
+</p>
 
 > [!NOTE]
 > This is an early personal project for Windows 11. Expect rough edges.
