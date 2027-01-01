@@ -12,10 +12,10 @@
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>Viewer by vuieee</DisplayName>
+    <DisplayName>wimgv</DisplayName>
     <PublisherDisplayName>vuieee</PublisherDisplayName>
     <Logo>StoreAssets\StoreLogo.png</Logo>
-    <Description>A minimal, borderless Windows 11 image viewer with Mica backdrop, frosted context menu, smooth zoom, animated GIF support, and built-in crop/rotate/flip/resize editing.</Description>
+    <Description>A fast, offline image viewer for Windows 11 with no ads, no accounts, and no telemetry. Supports 21+ image formats, smooth zooming, native dark and light Mica theming, and built-in crop, rotate, flip, and resize editing.</Description>
   </Properties>
 
   <Dependencies>
@@ -29,8 +29,8 @@
   <Applications>
     <Application Id="Viewer" Executable="Viewer.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="Viewer by vuieee"
-        Description="Minimal Windows 11 image viewer"
+        DisplayName="wimgv"
+        Description="Fast, offline image viewer for Windows 11"
         BackgroundColor="transparent"
         Square150x150Logo="StoreAssets\Square150x150Logo.png"
         Square44x44Logo="StoreAssets\Square44x44Logo.png">

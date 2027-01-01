@@ -10,7 +10,7 @@
     <RootNamespace>Viewer</RootNamespace>
     <Version>1.0.0</Version>
     <Company>vuieee</Company>
-    <Product>Viewer</Product>
+    <Product>wimgv</Product>
     <PublishReadyToRun Condition="'$(Configuration)' == 'Release'">true</PublishReadyToRun>
     <TieredCompilation>true</TieredCompilation>
     <TieredPGO>true</TieredPGO>

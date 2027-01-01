@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         xmlns:local="clr-namespace:Viewer"
-        Title="Viewer"
+        Title="wimgv"
         TextOptions.TextFormattingMode="Display"
         UseLayoutRounding="True"
         Width="1120" Height="700"
@@ -210,7 +210,7 @@
                             <TextBlock Text="&#xEB9F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource FgBrush}" />
                             <StackPanel Grid.Column="1" Margin="10,0,12,0" VerticalAlignment="Center">
                                 <TextBlock Text="Default image viewer" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource FgBrush}" />
-                                <TextBlock Text="Open Windows Default apps to set Viewer for your image types" FontSize="12" Foreground="{DynamicResource SubBrush}" />
+                                <TextBlock Text="Open Windows Default apps to set wimgv for your image types" FontSize="12" Foreground="{DynamicResource SubBrush}" />
                             </StackPanel>
                             <Button Grid.Column="2" Content="Set as default" Click="SetDefaultApp_Click" Style="{DynamicResource SecondaryBtnStyle}" Padding="12,6" VerticalAlignment="Center" />
                         </Grid>
@@ -220,7 +220,7 @@
                     <Border Style="{DynamicResource FluentCardStyle}" Padding="16,10,16,10">
                         <StackPanel>
                             <Grid>
-                                <TextBlock Text="Viewer" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource FgBrush}" />
+                                <TextBlock Text="wimgv" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource FgBrush}" />
                                 <TextBlock x:Name="VersionText" Text="Version 1.0.0" FontSize="12" Foreground="{DynamicResource SubBrush}" HorizontalAlignment="Right" />
                             </Grid>
                             <TextBlock Text="Created by vuieee" FontSize="12" Foreground="{DynamicResource SubBrush}" Margin="0,4,0,8" />
@@ -364,7 +364,7 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
-                <local:OutlinedText x:Name="TitleLabel" Text="Viewer" FontSize="13.5" FillBrush="White" OutlineBrush="#D8000000" OutlineThickness="2.0" VerticalAlignment="Center" />
+                <local:OutlinedText x:Name="TitleLabel" Text="wimgv" FontSize="13.5" FillBrush="White" OutlineBrush="#D8000000" OutlineThickness="2.0" VerticalAlignment="Center" />
                 <local:OutlinedText x:Name="MetaLabel" Text="" FontSize="12" FillBrush="#F2FFFFFF" OutlineBrush="#CC000000" OutlineThickness="1.8" Margin="10,0,0,0" VerticalAlignment="Center" />
             </StackPanel>
 

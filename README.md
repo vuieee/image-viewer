@@ -1,4 +1,4 @@
-# Image Viewer for Windows
+# wimgv
 
 [![Get it from Microsoft](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9NJQLTV53NDX)
 
@@ -13,9 +13,9 @@
 
 # Features
 
-- A minimal, borderless Windows 11 image viewer built with **C# / WPF**, true Mica backdrop, frosted context menu, smooth animated zoom, and animated GIF support.
-- In-window **Edit** page with rotate, flip, resize, interactive 4-corner crop brackets, rule-of-thirds grid, live ratio/resolution badges, and an MS Photos-style expandable aspect-ratio preset strip (`Free`, `Original`, `Square`, `9:16`, `16:9`, `4:5`, `5:4`, `3:4`, `4:3`, `2:3`, `3:2`, `5:7`, `7:5`, `1:2`, `2:1`).
-- In-window **Settings** page with Dark/Light mode, Font selector (system default, presets, or custom `.ttf`/`.otf`), Title bar mode (`Minimal`, `Full`, `App name`), Transparency toggle, and Delete confirmation.
+- A fast, offline Windows 11 image viewer built with **C# / WPF** — no ads, no accounts, no telemetry, true Mica backdrop, frosted context menu, smooth animated zoom, and animated GIF support.
+- In-window **Edit** page with rotate, flip, resize, interactive 4-corner crop brackets, rule-of-thirds grid, live ratio/resolution badges, and an expandable aspect-ratio preset strip (`Free`, `Original`, `Square`, `9:16`, `16:9`, `4:5`, `5:4`, `3:4`, `4:3`, `2:3`, `3:2`, `5:7`, `7:5`, `1:2`, `2:1`).
+- In-window **Settings** page with Dark/Light mode, Title bar mode (`Minimal`, `Full`, `App name`), Transparency toggle, Delete confirmation, and Default apps shortcut.
 
 # Installation
 
@@ -23,11 +23,11 @@ Install directly from the **[Microsoft Store](https://apps.microsoft.com/detail/
 
 The setup is not code-signed, so Windows may warn you. Click **More info**, then **Run anyway**.
 
-After installing, choose Viewer for your image types in **Settings > Apps > Default apps**. To remove it, uninstall **Viewer** from **Installed apps**.
+After installing, choose **wimgv** for your image types in **Settings > Apps > Default apps**. To remove it, uninstall **wimgv** from **Installed apps**.
 
 ## Support
 
-If you find Image Viewer helpful, please consider giving it a ⭐️ or sponsoring development:
+If you find wimgv helpful, please consider giving it a ⭐️ or sponsoring development:
 
 [![Sponsor on GitHub Sponsors](assets/github-sponsors-badge.svg)](https://github.com/sponsors/vuieee)
 

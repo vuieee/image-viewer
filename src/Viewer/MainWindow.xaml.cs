@@ -155,9 +155,9 @@ public partial class MainWindow : Window
     {
         PhotoImage.Source = null;
         HomeLinks.Visibility = Visibility.Visible;
-        TitleLabel.Text = "Viewer";
+        TitleLabel.Text = "wimgv";
         MetaLabel.Text = "";
-        Title = "Viewer";
+        Title = "wimgv";
         UpdateMenuEnabled();
         SetChromeVisible(true);
     }
@@ -255,7 +255,7 @@ public partial class MainWindow : Window
                     }
                     catch (Exception ex)
                     {
-                        Dispatcher.BeginInvoke(() => { if (gen == _loadGen) MessageBox.Show(this, ex.Message, "Viewer"); });
+                        Dispatcher.BeginInvoke(() => { if (gen == _loadGen) MessageBox.Show(this, ex.Message, "wimgv"); });
                     }
                 });
                 return;
@@ -270,7 +270,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Viewer");
+            MessageBox.Show(this, ex.Message, "wimgv");
         }
     }
 
@@ -333,18 +333,18 @@ public partial class MainWindow : Window
         string? path = CurrentPath;
         if (path is null || !IsActiveViewerPage())
         {
-            TitleLabel.Text = "Viewer";
+            TitleLabel.Text = "wimgv";
             MetaLabel.Text = "";
-            Title = "Viewer";
+            Title = "wimgv";
             return;
         }
 
         string mode = AppPrefs.Current.TitleMode ?? "minimal";
         if (mode == "app")
         {
-            TitleLabel.Text = "Viewer";
+            TitleLabel.Text = "wimgv";
             MetaLabel.Text = "";
-            Title = "Viewer";
+            Title = "wimgv";
             return;
         }
 
@@ -1313,7 +1313,7 @@ public partial class MainWindow : Window
             AppPrefs.Current.Save();
             ShowToast("\uE73E", "Saved");
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Viewer"); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "wimgv"); }
     }
 
     private void Print_Click(object sender, RoutedEventArgs e)
@@ -1353,7 +1353,7 @@ public partial class MainWindow : Window
             await Task.Run(() => NativeMethods.SetWallpaper(compatible));
             ShowToast("\uE73E", "Background set");
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Viewer"); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "wimgv"); }
     }
 
     private async void LockScreen_Click(object sender, RoutedEventArgs e)
@@ -1365,7 +1365,7 @@ public partial class MainWindow : Window
             bool ok = await NativeMethods.SetLockScreenAsync(compatible);
             ShowToast(ok ? "\uE73E" : "\uE783", ok ? "Lock screen set" : "Windows rejected the lock screen");
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Viewer"); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "wimgv"); }
     }
 
     private void FileInfo_Click(object sender, RoutedEventArgs e)
@@ -1578,7 +1578,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Viewer");
+            MessageBox.Show(this, ex.Message, "wimgv");
         }
     }
 
@@ -1607,7 +1607,7 @@ public partial class MainWindow : Window
         var panel = new StackPanel { Margin = new Thickness(22, 18, 22, 18) };
         panel.Children.Add(new TextBlock
         {
-            Text = "Make Viewer your default image viewer?",
+            Text = "Make wimgv your default image viewer?",
             FontSize = 15,
             FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)Resources["FgBrush"],
@@ -1615,7 +1615,7 @@ public partial class MainWindow : Window
         });
         panel.Children.Add(new TextBlock
         {
-            Text = "Windows will open Default apps so you can choose Viewer for your image types. You can change this anytime in Settings.",
+            Text = "Windows will open Default apps so you can choose wimgv for your image types. You can change this anytime in Settings.",
             FontSize = 12.5,
             Foreground = (Brush)Resources["SubBrush"],
             TextWrapping = TextWrapping.Wrap,
@@ -1682,7 +1682,7 @@ public partial class MainWindow : Window
         if (CurrentPath is not { } path) return;
         if (string.Equals(System.IO.Path.GetExtension(path), ".gif", StringComparison.OrdinalIgnoreCase))
         {
-            MessageBox.Show(this, "Editing works on still images only.", "Viewer");
+            MessageBox.Show(this, "Editing works on still images only.", "wimgv");
             return;
         }
 
@@ -2138,7 +2138,7 @@ public partial class MainWindow : Window
             CloseEdit_Click(this, e);
             ShowToast("\uE73E", "Edited copy saved");
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Viewer"); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "wimgv"); }
     }
 }
 
