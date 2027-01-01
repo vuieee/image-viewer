@@ -1,5 +1,7 @@
 # Image Viewer for Windows
 
+[![Get it from Microsoft](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9NJQLTV53NDX)
+
 > [!NOTE]
 > This is an early personal project for Windows 11. Expect rough edges.
 
@@ -16,8 +18,6 @@
 - In-window **Settings** page with Dark/Light mode, Font selector (system default, presets, or custom `.ttf`/`.otf`), Title bar mode (`Minimal`, `Full`, `App name`), Transparency toggle, and Delete confirmation.
 
 # Installation
-
-[![Get it from Microsoft](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9NJQLTV53NDX)
 
 Install directly from the **[Microsoft Store](https://apps.microsoft.com/detail/9NJQLTV53NDX)** *(recommended — auto-updates and Microsoft code-signed)*, or **[download ViewerSetup.exe](https://github.com/vuieee/image-viewer/releases/latest/download/ViewerSetup.exe)** from the [Releases page](https://github.com/vuieee/image-viewer/releases).
 
