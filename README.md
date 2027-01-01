@@ -19,7 +19,7 @@
 
 # Installation
 
-Install directly from the **[Microsoft Store](https://apps.microsoft.com/detail/9NJQLTV53NDX)** *(recommended — auto-updates and Microsoft code-signed)*, or **[download ViewerSetup.exe](https://github.com/vuieee/image-viewer/releases/latest/download/ViewerSetup.exe)** from the [Releases page](https://github.com/vuieee/image-viewer/releases).
+Install directly from the **[Microsoft Store](https://apps.microsoft.com/detail/9NJQLTV53NDX)** *(recommended — auto-updates and Microsoft code-signed)*, or **[download ViewerSetup.exe](https://github.com/vuieee/wimgv/releases/latest/download/ViewerSetup.exe)** from the [Releases page](https://github.com/vuieee/wimgv/releases).
 
 The setup is not code-signed, so Windows may warn you. Click **More info**, then **Run anyway**.
 
@@ -37,4 +37,4 @@ Contributions are welcome. Open an issue to report a bug or suggest a change, or
 
 ## Thanks to All Contributors
 
-[![Contributors](https://contrib.rocks/image?repo=vuieee/image-viewer)](https://github.com/vuieee/image-viewer/graphs/contributors)
+[![Contributors](https://contrib.rocks/image?repo=vuieee/wimgv)](https://github.com/vuieee/wimgv/graphs/contributors)

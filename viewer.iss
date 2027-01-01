@@ -3,7 +3,7 @@ AppId=JoshuaViewer
 AppName=Viewer
 AppVersion=1.0.0
 AppPublisher=vuieee
-AppPublisherURL=https://github.com/vuieee/image-viewer
+AppPublisherURL=https://github.com/vuieee/wimgv
 DefaultDirName={autopf}\Viewer
 DisableDirPage=auto
 DisableProgramGroupPage=yes
@@ -167,7 +167,7 @@ begin
                 'Click Yes to downgrade, or No to cancel and open the latest Releases page.',
                 mbConfirmation, MB_YESNO) <> IDYES then
       begin
-        ShellExecAsOriginalUser('open', 'https://github.com/vuieee/image-viewer/releases/latest',
+        ShellExecAsOriginalUser('open', 'https://github.com/vuieee/wimgv/releases/latest',
                                 '', '', SW_SHOWNORMAL, ewNoWait, Code);
         Result := 'Downgrade cancelled by user.';
         Exit;
