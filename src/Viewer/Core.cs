@@ -16,7 +16,6 @@ public sealed class AppPrefs
     public bool Transparency { get; set; } = true;
     public bool ConfirmDelete { get; set; } = true;
     public string LastDir { get; set; } = "";
-    public string FontFamily { get; set; } = ""; // "" = System default (SystemFonts.MessageFontFamily)
     public string TitleMode { get; set; } = "minimal"; // "minimal" | "full" | "app"
     public bool AskDefaultApp { get; set; } = true;
 
@@ -300,6 +299,39 @@ public static class NativeMethods
         {
             Marshal.FreeHGlobal(ptr);
         }
+    }
+
+    public static async Task<bool> SetLockScreenAsync(string filePath)
+    {
+        // Calls Windows' built-in WinRT UserProfilePersonalizationSettings without bundling
+        // the 53.8 MB Microsoft.Windows.SDK.NET.dll projection assembly.
+        string escaped = filePath.Replace("'", "''");
+        string script =
+            "$ErrorActionPreference='Stop';" +
+            "Add-Type -AssemblyName System.Runtime.WindowsRuntime;" +
+            "[Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]|Out-Null;" +
+            "[Windows.System.UserProfile.UserProfilePersonalizationSettings,Windows.System.UserProfile,ContentType=WindowsRuntime]|Out-Null;" +
+            "$asTaskGeneric=([System.WindowsRuntimeSystemExtensions].GetMethods()|Where-Object{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'})[0];" +
+            "Function Await($op,$t){$m=$asTaskGeneric.MakeGenericMethod($t);$tsk=$m.Invoke($null,@($op));$tsk.Wait(-1)|Out-Null;$tsk.Result};" +
+            $"$sf=Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('{escaped}')) ([Windows.Storage.StorageFile]);" +
+            "$ok=Await ([Windows.System.UserProfile.UserProfilePersonalizationSettings]::Current.TrySetLockScreenImageAsync($sf)) ([bool]);" +
+            "if($ok){exit 0}else{exit 1}";
+
+        var psi = new System.Diagnostics.ProcessStartInfo("powershell.exe")
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
+        };
+        psi.ArgumentList.Add("-NoProfile");
+        psi.ArgumentList.Add("-NonInteractive");
+        psi.ArgumentList.Add("-Command");
+        psi.ArgumentList.Add(script);
+
+        using var proc = System.Diagnostics.Process.Start(psi);
+        if (proc is null) return false;
+        await proc.WaitForExitAsync();
+        return proc.ExitCode == 0;
     }
 }
 

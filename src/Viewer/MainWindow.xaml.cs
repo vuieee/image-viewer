@@ -14,8 +14,6 @@ using System.Windows.Navigation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Microsoft.Win32;
-using Windows.Storage;
-using Windows.System.UserProfile;
 
 namespace Viewer;
 
@@ -138,7 +136,6 @@ public partial class MainWindow : Window
 
         VersionText.Text = $"Version {MediaHelper.AppVersion}";
         ThemeCombo.SelectedIndex = AppPrefs.Current.Theme == "dark" ? 0 : 1;
-        SyncFontCombo();
         TitleModeCombo.SelectedIndex = AppPrefs.Current.TitleMode switch { "full" => 1, "app" => 2, _ => 0 };
         TransToggle.IsChecked = AppPrefs.Current.Transparency;
         TransLabel.Text = AppPrefs.Current.Transparency ? "On" : "Off";
@@ -712,7 +709,11 @@ public partial class MainWindow : Window
         Resources["MenuBorderBrush"] = menuBorder;
         Resources[SystemParameters.MenuPopupAnimationKey] = System.Windows.Controls.Primitives.PopupAnimation.None;
 
-        ApplyFont();
+        var sysFont = SystemFonts.MessageFontFamily;
+        FontFamily = sysFont;
+        MainContextMenu.FontFamily = sysFont;
+        TitleLabel.DisplayFontFamily = sysFont;
+        MetaLabel.DisplayFontFamily = sysFont;
 
         SettingsHeader.Foreground = fg;
         SecPersonalization.Foreground = fg;
@@ -1361,8 +1362,7 @@ public partial class MainWindow : Window
         try
         {
             string compatible = MediaHelper.EnsureWindowsCompatible(path);
-            StorageFile sf = await StorageFile.GetFileFromPathAsync(compatible);
-            bool ok = await UserProfilePersonalizationSettings.Current.TrySetLockScreenImageAsync(sf);
+            bool ok = await NativeMethods.SetLockScreenAsync(compatible);
             ShowToast(ok ? "\uE73E" : "\uE783", ok ? "Lock screen set" : "Windows rejected the lock screen");
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Viewer"); }
@@ -1537,92 +1537,6 @@ public partial class MainWindow : Window
         ShowPageInstant(ViewerPage, SettingsPage);
         UpdateTitleMeta();
         FitWindowToImage(_realW, _realH);
-    }
-
-    private bool _updatingFontCombo;
-
-    private FontFamily ResolveFontFamily()
-    {
-        string name = AppPrefs.Current.FontFamily?.Trim() ?? "";
-        if (string.IsNullOrEmpty(name))
-            return SystemFonts.MessageFontFamily;
-
-        // Supports either an installed font name (e.g. "Inter") or a .ttf/.otf file path
-        if (File.Exists(name))
-        {
-            try
-            {
-                var gt = new GlyphTypeface(new Uri(name));
-                string family = gt.FamilyNames.Values.FirstOrDefault() ?? "";
-                string dir = System.IO.Path.GetDirectoryName(name)!;
-                if (!string.IsNullOrEmpty(family))
-                    return new FontFamily(new Uri(dir + System.IO.Path.DirectorySeparatorChar), $"./#{family}");
-            }
-            catch { }
-        }
-        return new FontFamily(name);
-    }
-
-    private void ApplyFont()
-    {
-        var ff = ResolveFontFamily();
-        FontFamily = ff;
-        MainContextMenu.FontFamily = ff;
-        TitleLabel.DisplayFontFamily = ff;
-        MetaLabel.DisplayFontFamily = ff;
-    }
-
-    private void SyncFontCombo()
-    {
-        _updatingFontCombo = true;
-        string saved = AppPrefs.Current.FontFamily?.Trim() ?? "";
-        int match = saved switch
-        {
-            "" => 0,
-            "Segoe UI" => 1,
-            "Segoe UI Variable Text" => 2,
-            "Arial" => 3,
-            "Consolas" => 4,
-            _ => 5
-        };
-        FontCombo.SelectedIndex = match;
-        _updatingFontCombo = false;
-    }
-
-    private void FontCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!IsLoaded || _updatingFontCombo) return;
-        int idx = FontCombo.SelectedIndex;
-        if (idx == 5)
-        {
-            var dlg = new OpenFileDialog
-            {
-                Title = "Select a font file",
-                Filter = "Font files|*.ttf;*.otf|All files|*.*"
-            };
-            if (dlg.ShowDialog(this) == true)
-            {
-                AppPrefs.Current.FontFamily = dlg.FileName;
-                AppPrefs.Current.Save();
-                ApplyFont();
-            }
-            else
-            {
-                SyncFontCombo();
-            }
-            return;
-        }
-
-        AppPrefs.Current.FontFamily = idx switch
-        {
-            1 => "Segoe UI",
-            2 => "Segoe UI Variable Text",
-            3 => "Arial",
-            4 => "Consolas",
-            _ => ""
-        };
-        AppPrefs.Current.Save();
-        ApplyFont();
     }
 
     private void TitleModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

@@ -141,30 +141,6 @@
                         </Grid>
                     </Border>
 
-                    <Border x:Name="CardFont" Style="{DynamicResource FluentCardStyle}" Margin="0,0,0,6" Padding="16,10,16,10">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="32" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="&#xE8D2;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource FgBrush}" />
-                            <StackPanel Grid.Column="1" Margin="10,0,12,0" VerticalAlignment="Center">
-                                <TextBlock Text="Font" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource FgBrush}" />
-                                <TextBlock Text="Use your system font, a preset, or a custom font" FontSize="12" Foreground="{DynamicResource SubBrush}" />
-                            </StackPanel>
-                            <ComboBox x:Name="FontCombo" Grid.Column="2" Width="190" Height="32" VerticalAlignment="Center"
-                                      SelectionChanged="FontCombo_SelectionChanged">
-                                <ComboBoxItem Content="System default" />
-                                <ComboBoxItem Content="Segoe UI" />
-                                <ComboBoxItem Content="Segoe UI Variable Text" />
-                                <ComboBoxItem Content="Arial" />
-                                <ComboBoxItem Content="Consolas" />
-                                <ComboBoxItem Content="Custom…" />
-                            </ComboBox>
-                        </Grid>
-                    </Border>
-
                     <Border x:Name="CardTitleMode" Style="{DynamicResource FluentCardStyle}" Margin="0,0,0,6" Padding="16,10,16,10">
                         <Grid>
                             <Grid.ColumnDefinitions>
