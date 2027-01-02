@@ -4,5 +4,5 @@ publish/
 release/
 __pycache__/
 *.spec
-src/**/bin/
-src/**/obj/
+**/bin/
+**/obj/

@@ -68,9 +68,9 @@ jobs:
             Select-Object -First 1 -ExpandProperty FullName
           & "$sdkBin\x64\makepri.exe" createconfig /cf priconfig.xml /dq en-US /o
           & "$sdkBin\x64\makepri.exe" new /pr msix_stage /cf priconfig.xml /mn msix_stage\AppxManifest.xml /of msix_stage\resources.pri /o
-          & "$sdkBin\x64\makeappx.exe" pack /d msix_stage /p Viewer.msix /o
+          & "$sdkBin\x64\makeappx.exe" pack /d msix_stage /p wimgv.msix /o
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Viewer-MSIX
-          path: Viewer.msix
+          name: wimgv-MSIX
+          path: wimgv.msix

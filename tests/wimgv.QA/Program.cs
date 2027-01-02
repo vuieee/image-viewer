@@ -169,6 +169,9 @@ internal static class Program
         string? displayName = doc.Root?.Element(pkgNs + "Properties")?.Element(pkgNs + "DisplayName")?.Value;
         Assert(displayName == "wimgv", $"Expected manifest DisplayName 'wimgv', got '{displayName}'.");
 
+        string? appExe = doc.Descendants(pkgNs + "Application").FirstOrDefault()?.Attribute("Executable")?.Value;
+        Assert(appExe == "wimgv.exe", $"Expected manifest Application Executable 'wimgv.exe', got '{appExe}'.");
+
         var tdf = doc.Root?.Element(pkgNs + "Dependencies")?.Element(pkgNs + "TargetDeviceFamily");
         string? minVerStr = tdf?.Attribute("MinVersion")?.Value;
         Assert(Version.TryParse(minVerStr, out var minVer) && minVer >= new Version(10, 0, 17763, 0),

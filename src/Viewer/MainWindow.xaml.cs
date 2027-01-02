@@ -1670,10 +1670,23 @@ public partial class MainWindow : Window
         dlg.ShowDialog();
     }
 
-    private void Hyperlink_RequestNavigate(object sender, RequestNavigateEventArgs e)
+    private void OnGitHubClick(object sender, RoutedEventArgs e)
+        => OpenUrl("https://github.com/vuieee/wimgv");
+
+    private void OnReportIssueClick(object sender, RoutedEventArgs e)
+        => OpenUrl("https://github.com/vuieee/wimgv/issues/new");
+
+    private static void OpenUrl(string url)
     {
-        Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
-        e.Handled = true;
+        try
+        {
+            if (Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+                (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+            {
+                Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            }
+        }
+        catch { }
     }
 
     // ---- In-Window Edit Page (with draggable 4-corner crop brackets) ----

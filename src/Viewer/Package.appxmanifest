@@ -27,7 +27,7 @@
   </Resources>
 
   <Applications>
-    <Application Id="Viewer" Executable="Viewer.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="wimgv" Executable="wimgv.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="wimgv"
         Description="Fast, offline image viewer for Windows 11"

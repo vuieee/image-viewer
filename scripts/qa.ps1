@@ -22,7 +22,7 @@ try {
 
     if ($SmokeTest) {
         Write-Host "==> Running UI startup smoke test..." -ForegroundColor Cyan
-        $exe = Join-Path $repoRoot "src\Viewer\bin\Release\net9.0-windows\Viewer.exe"
+        $exe = Join-Path $repoRoot "src\Viewer\bin\Release\net9.0-windows\wimgv.exe"
         $p = Start-Process -FilePath $exe -PassThru
         $ready = $false
         for ($i = 0; $i -lt 20; $i++) {

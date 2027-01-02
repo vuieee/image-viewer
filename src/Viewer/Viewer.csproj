@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationIcon>viewer.ico</ApplicationIcon>
-    <AssemblyName>Viewer</AssemblyName>
+    <AssemblyName>wimgv</AssemblyName>
     <RootNamespace>Viewer</RootNamespace>
     <Version>1.0.0</Version>
     <Company>vuieee</Company>

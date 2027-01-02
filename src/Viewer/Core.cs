@@ -21,6 +21,10 @@ public sealed class AppPrefs
 
     private static readonly string PrefsPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "wimgv", "settings.json");
+
+    private static readonly string LegacyPrefsPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Viewer", "settings.json");
 
     private static AppPrefs? _cached;
@@ -30,12 +34,14 @@ public sealed class AppPrefs
     {
         try
         {
-            if (File.Exists(PrefsPath))
+            string path = File.Exists(PrefsPath) ? PrefsPath : LegacyPrefsPath;
+            if (File.Exists(path))
             {
-                var p = JsonSerializer.Deserialize<AppPrefs>(File.ReadAllText(PrefsPath));
+                var p = JsonSerializer.Deserialize<AppPrefs>(File.ReadAllText(path));
                 if (p is not null)
                 {
                     if (p.Theme is not ("dark" or "light")) p.Theme = "dark";
+                    if (path == LegacyPrefsPath) p.Save();
                     return p;
                 }
             }
@@ -174,7 +180,8 @@ public static class NativeMethods
                     $@"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\UserChoice");
                 string? progId = key?.GetValue("ProgId") as string;
                 if (progId is not null &&
-                    (progId.Contains("Viewer.File", StringComparison.OrdinalIgnoreCase) ||
+                    (progId.Contains("wimgv.File", StringComparison.OrdinalIgnoreCase) ||
+                     progId.Contains("Viewer.File", StringComparison.OrdinalIgnoreCase) ||
                      progId.Contains("vuieee.Viewerbyvuieee", StringComparison.OrdinalIgnoreCase)))
                 {
                     return true;
@@ -337,7 +344,7 @@ public static class NativeMethods
 
 public static class SingleInstance
 {
-    public const string PipeName = "vuieee_Viewer_WPF_IPC";
+    public const string PipeName = "vuieee_wimgv_IPC";
 
     public static bool TryForward(string? filePath)
     {
@@ -496,7 +503,7 @@ public static class MediaHelper
     {
         string ext = Path.GetExtension(path).ToLowerInvariant();
         if (ext is ".jpg" or ".jpeg" or ".jfif" or ".png" or ".bmp") return path;
-        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Viewer");
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "wimgv");
         Directory.CreateDirectory(dir);
         string outPath = Path.Combine(dir, "wallpaper.png");
         var (bmp, _, _, _) = LoadBitmap(path, 0);
