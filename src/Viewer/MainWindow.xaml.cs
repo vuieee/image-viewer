@@ -141,6 +141,8 @@ public partial class MainWindow : Window
         TransLabel.Text = AppPrefs.Current.Transparency ? "On" : "Off";
         DelToggle.IsChecked = AppPrefs.Current.ConfirmDelete;
         DelLabel.Text = AppPrefs.Current.ConfirmDelete ? "On" : "Off";
+        MultiToggle.IsChecked = AppPrefs.Current.AllowMultipleInstances;
+        MultiLabel.Text = AppPrefs.Current.AllowMultipleInstances ? "On" : "Off";
 
         if (!string.IsNullOrEmpty(initialPath))
             OpenFile(initialPath);
@@ -1568,6 +1570,15 @@ public partial class MainWindow : Window
         AppPrefs.Current.ConfirmDelete = DelToggle.IsChecked == true;
         DelLabel.Text = AppPrefs.Current.ConfirmDelete ? "On" : "Off";
         AppPrefs.Current.Save();
+    }
+
+    private void MultiToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool allow = MultiToggle.IsChecked == true;
+        AppPrefs.Current.AllowMultipleInstances = allow;
+        MultiLabel.Text = allow ? "On" : "Off";
+        AppPrefs.Current.Save();
+        (Application.Current as App)?.UpdateInstanceMode(allow);
     }
 
     private void SetDefaultApp_Click(object sender, RoutedEventArgs e)

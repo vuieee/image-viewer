@@ -75,6 +75,7 @@ internal static class Program
         Assert(prefs.ConfirmDelete, "Expected default ConfirmDelete to be true.");
         Assert(prefs.TitleMode == "minimal", $"Expected default TitleMode 'minimal', got '{prefs.TitleMode}'.");
         Assert(prefs.AskDefaultApp, "Expected default AskDefaultApp to be true.");
+        Assert(prefs.AllowMultipleInstances, "Expected default AllowMultipleInstances to be true.");
     }
 
     private static void TestSupportedExtensionsAndScan()

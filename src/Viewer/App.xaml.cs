@@ -7,7 +7,7 @@ namespace Viewer;
 
 public partial class App : Application
 {
-    private readonly CancellationTokenSource _ipcCts = new();
+    private CancellationTokenSource? _ipcCts;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -18,40 +18,64 @@ public partial class App : Application
             ? Path.GetFullPath(e.Args[0])
             : null;
 
-        if (SingleInstance.TryForward(initialPath))
+        if (!AppPrefs.Current.AllowMultipleInstances && SingleInstance.TryForward(initialPath))
         {
             Shutdown(0);
             return;
         }
 
-        NativeMethods.SetCurrentProcessExplicitAppUserModelID("vuieee.Viewer");
+        NativeMethods.SetCurrentProcessExplicitAppUserModelID("vuieee.wimgv");
         base.OnStartup(e);
 
         var win = new MainWindow(initialPath);
         MainWindow = win;
         win.Show();
 
-        // Start IPC listener after first window show so it doesn't compete with startup rendering
-        win.Dispatcher.BeginInvoke(() =>
+        // Start IPC listener after first window show when single-instance mode is active
+        if (!AppPrefs.Current.AllowMultipleInstances)
         {
-            SingleInstance.StartServer(_ipcCts.Token, path =>
+            win.Dispatcher.BeginInvoke(() => StartIpcServer(win),
+                System.Windows.Threading.DispatcherPriority.Background);
+        }
+    }
+
+    public void UpdateInstanceMode(bool allowMultiple)
+    {
+        if (allowMultiple)
+        {
+            _ipcCts?.Cancel();
+            _ipcCts?.Dispose();
+            _ipcCts = null;
+        }
+        else if (_ipcCts is null && MainWindow is MainWindow win)
+        {
+            StartIpcServer(win);
+        }
+    }
+
+    private void StartIpcServer(MainWindow win)
+    {
+        _ipcCts?.Cancel();
+        _ipcCts?.Dispose();
+        _ipcCts = new CancellationTokenSource();
+        SingleInstance.StartServer(_ipcCts.Token, path =>
+        {
+            win.Dispatcher.BeginInvoke(() =>
             {
-                win.Dispatcher.BeginInvoke(() =>
-                {
-                    if (!string.IsNullOrEmpty(path) && File.Exists(path))
-                        win.OpenFile(Path.GetFullPath(path));
-                    if (win.WindowState == WindowState.Minimized)
-                        win.WindowState = WindowState.Normal;
-                    win.Activate();
-                });
+                if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                    win.OpenFile(Path.GetFullPath(path));
+                if (win.WindowState == WindowState.Minimized)
+                    win.WindowState = WindowState.Normal;
+                win.Activate();
             });
-        }, System.Windows.Threading.DispatcherPriority.Background);
+        });
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
-        _ipcCts.Cancel();
-        _ipcCts.Dispose();
+        _ipcCts?.Cancel();
+        _ipcCts?.Dispose();
+        _ipcCts = null;
         base.OnExit(e);
     }
 }

@@ -18,6 +18,7 @@ public sealed class AppPrefs
     public string LastDir { get; set; } = "";
     public string TitleMode { get; set; } = "minimal"; // "minimal" | "full" | "app"
     public bool AskDefaultApp { get; set; } = true;
+    public bool AllowMultipleInstances { get; set; } = true;
 
     private static readonly string PrefsPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -310,19 +311,19 @@ public static class NativeMethods
 
     public static async Task<bool> SetLockScreenAsync(string filePath)
     {
-        // Calls Windows' built-in WinRT UserProfilePersonalizationSettings without bundling
-        // the 53.8 MB Microsoft.Windows.SDK.NET.dll projection assembly.
+        // Uses Windows' built-in WinRT LockScreen.SetImageFileAsync (works for both packaged
+        // and unpackaged desktop apps from any path, unlike UserProfilePersonalizationSettings).
         string escaped = filePath.Replace("'", "''");
         string script =
             "$ErrorActionPreference='Stop';" +
             "Add-Type -AssemblyName System.Runtime.WindowsRuntime;" +
             "[Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]|Out-Null;" +
-            "[Windows.System.UserProfile.UserProfilePersonalizationSettings,Windows.System.UserProfile,ContentType=WindowsRuntime]|Out-Null;" +
+            "[Windows.System.UserProfile.LockScreen,Windows.System.UserProfile,ContentType=WindowsRuntime]|Out-Null;" +
             "$asTaskGeneric=([System.WindowsRuntimeSystemExtensions].GetMethods()|Where-Object{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'})[0];" +
-            "Function Await($op,$t){$m=$asTaskGeneric.MakeGenericMethod($t);$tsk=$m.Invoke($null,@($op));$tsk.Wait(-1)|Out-Null;$tsk.Result};" +
-            $"$sf=Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('{escaped}')) ([Windows.Storage.StorageFile]);" +
-            "$ok=Await ([Windows.System.UserProfile.UserProfilePersonalizationSettings]::Current.TrySetLockScreenImageAsync($sf)) ([bool]);" +
-            "if($ok){exit 0}else{exit 1}";
+            "$asTaskAction=([System.WindowsRuntimeSystemExtensions].GetMethods()|Where-Object{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction'})[0];" +
+            $"$sf=$asTaskGeneric.MakeGenericMethod([Windows.Storage.StorageFile]).Invoke($null,@([Windows.Storage.StorageFile]::GetFileFromPathAsync('{escaped}'))).GetAwaiter().GetResult();" +
+            "$asTaskAction.Invoke($null,@([Windows.System.UserProfile.LockScreen]::SetImageFileAsync($sf))).GetAwaiter().GetResult();" +
+            "exit 0";
 
         var psi = new System.Diagnostics.ProcessStartInfo("powershell.exe")
         {
