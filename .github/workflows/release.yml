@@ -1,8 +1,23 @@
-name: Release
+name: Build & Release
+
 on:
   push:
     branches: [main]
-    paths: [src/Viewer/**, viewer.iss, viewer.ico, .github/workflows/release.yml]
+    tags: ["v*"]
+    paths-ignore:
+      - "**/*.md"
+      - "LICENSE"
+      - ".gitignore"
+      - ".editorconfig"
+      - "assets/**"
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "LICENSE"
+      - ".gitignore"
+      - ".editorconfig"
+      - "assets/**"
   workflow_dispatch:
 
 permissions:
@@ -11,50 +26,88 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-dotnet@v4
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "9.0.x"
-      - run: choco install innosetup -y --no-progress
-      - name: Determine version
+
+      - name: Restore app and QA suite
+        run: |
+          dotnet restore src/Viewer/Viewer.csproj -r win-x64
+          dotnet restore tests/wimgv.QA/wimgv.QA.csproj
+
+      - name: Build Release (warnings as errors)
+        run: dotnet build src/Viewer/Viewer.csproj -c Release -p:TreatWarningsAsErrors=true --no-restore
+
+      - name: Run automated QA gate
+        run: dotnet run --project tests/wimgv.QA/wimgv.QA.csproj -c Release --no-restore
+
+      - name: Resolve version
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.ref }}" -match '^refs/tags/v(.+)$') {
+            $ver = $matches[1]
+            $tag = "v$ver"
+            $prev = git tag --sort=-v:refname | Where-Object { $_ -ne $tag } | Select-Object -First 1
+          } else {
+            $latest = gh release list --limit 1 --json tagName -q '.[0].tagName' 2>$null
+            $ver = if ($latest) { $latest.Trim().TrimStart('v') } else { "1.0.0" }
+            $prev = ""
+          }
+          echo "version=$ver" >> $env:GITHUB_OUTPUT
+          echo "prev=$prev" >> $env:GITHUB_OUTPUT
+          Write-Host "Build version: $ver (previous tag: $prev)"
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          $latest = gh release list --limit 1 --json tagName -q '.[0].tagName' 2>$null
-          if ($latest -match '^v?1\.0\.(\d+)$') {
-            $n = [int]$matches[1] + 1
-          } else {
-            $n = 1
-          }
-          $ver = "1.0.$n"
-          echo "version=$ver" >> $env:GITHUB_OUTPUT
-          echo "prev=$latest" >> $env:GITHUB_OUTPUT
-          Write-Host "Next version: $ver (previous: $latest)"
 
-      - name: Publish WPF app
+      - name: Publish self-contained win-x64 app
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        shell: pwsh
         run: |
           $ver = "${{ steps.ver.outputs.version }}"
           dotnet publish src/Viewer/Viewer.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:Version="$ver" -o publish
-      - name: Build installer
+
+      - name: Install Inno Setup
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        run: choco install innosetup -y --no-progress
+
+      - name: Build Inno Setup installer (ViewerSetup.exe)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        shell: pwsh
         run: |
           $ver = "${{ steps.ver.outputs.version }}"
           (Get-Content viewer.iss) -replace '^AppVersion=.*', "AppVersion=$ver" | Set-Content viewer.iss
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" viewer.iss
-      - name: Publish release
+
+      - name: Upload installer artifact
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: wimgv-setup
+          path: release/ViewerSetup.exe
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: pwsh
         run: |
           $ver = "${{ steps.ver.outputs.version }}"
           $prev = "${{ steps.ver.outputs.prev }}"
           $lines = @("## What's Changed", "")
           if ($prev -and (git rev-parse --verify "refs/tags/$prev" 2>$null)) {
-            $commits = git log "$prev..HEAD" --pretty=format:"### %s%n%b%n"
+            $commits = git log "$prev..HEAD" --pretty=format:"- %s"
           } else {
-            $commits = git log -n 1 --pretty=format:"### %s%n%b%n"
+            $commits = git log -n 1 --pretty=format:"- %s"
           }
           if ($commits) {
             $lines += $commits
@@ -64,4 +117,4 @@ jobs:
             $lines += "**Full Changelog**: https://github.com/${{ github.repository }}/compare/$prev...v$ver"
           }
           $lines | Set-Content -Path release_notes.md -Encoding utf8
-          gh release create "v$ver" release/ViewerSetup.exe --title "Viewer $ver" --notes-file release_notes.md
+          gh release create "v$ver" release/ViewerSetup.exe --title "wimgv $ver" --notes-file release_notes.md
